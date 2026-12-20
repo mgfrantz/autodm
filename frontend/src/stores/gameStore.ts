@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { GameState, StoryEntry, CombatState } from '../types';
+import type { CommittedTurn, TurnUpdates, GameState, StoryEntry, CombatState } from '../types';
 
 // Persisted user preference: whether to auto-narrate each new DM narration as
 // it arrives. Stored outside of game state because it's a cross-game UI
@@ -15,6 +15,9 @@ function readAutoNarrate(): boolean {
 }
 
 interface GameStore {
+  lastTurn: string | null;
+  commitTurn: (turn: CommittedTurn, optimistic: StoryEntry) => void;
+  applyUpdates: (updates: TurnUpdates) => void;
   gameId: number | null;
   gameState: GameState | null;
   story: StoryEntry[];
@@ -36,6 +39,27 @@ interface GameStore {
 }
 
 export const useGameStore = create<GameStore>((set) => ({
+  lastTurn: null,
+  commitTurn: (turn, optimistic) => set((s) => {
+    const game = s.gameState;
+    if (!game || game.game_id !== turn.game_id || s.lastTurn === turn.id) return s;
+    const story = [...s.story.filter((entry) => entry !== optimistic), ...turn.entries];
+    return {
+      lastTurn: turn.id, story, combatState: turn.combat.in_combat ? turn.combat : null,
+      gameState: {
+        ...game, current_act: turn.current_act, story_log: story,
+        character: { ...game.character, ...turn.character },
+        game_state: turn.game_state,
+      },
+    };
+  }),
+  applyUpdates: (result) => set((s) => {
+    if (!s.gameState || s.lastTurn !== result.turn_id) return s;
+    return { gameState: {
+      ...s.gameState, current_act: result.current_act,
+      game_state: { ...s.gameState.game_state, ...result.updates },
+    } };
+  }),
   gameId: null,
   gameState: null,
   story: [],
@@ -45,7 +69,7 @@ export const useGameStore = create<GameStore>((set) => ({
   autoNarrate: readAutoNarrate(),
 
   setGameId: (id) => set({ gameId: id }),
-  setGameState: (state) => set({ gameState: state }),
+  setGameState: (state) => set({ gameState: state, lastTurn: null }),
   setCombatState: (state) => set({ combatState: state }),
   addToStory: (entry) => set((s) => ({ story: [...s.story, entry] })),
   setStory: (entries) => set({ story: entries }),
@@ -63,5 +87,5 @@ export const useGameStore = create<GameStore>((set) => ({
   },
   // Note: reset() deliberately keeps `autoNarrate` — it's a UI preference, not
   // per-game state, so it persists across games and page reloads.
-  reset: () => set({ gameId: null, gameState: null, story: [], combatState: null, loading: false, error: null }),
+  reset: () => set({ lastTurn: null, gameId: null, gameState: null, story: [], combatState: null, loading: false, error: null }),
 }));

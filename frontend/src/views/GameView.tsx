@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense, type ReactNode } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { getGameState, streamStartAdventure, streamPlayerAction, getCombatState, makeAttack, nextTurn, getWorldMap, travelToRegion, createSaveSlot, listSaveSlots, loadSaveSlot, deleteSaveSlot, getRestInfo, shortRest, longRest, getEquipmentCombatStats, getCharacterFeats, getTTSStatus, narrateLatest, cachedAudioUrl } from '../stores/api'
+import { fetchTurnUpdates, getGameState, streamStartAdventure, streamPlayerAction, getCombatState, makeAttack, nextTurn, getWorldMap, travelToRegion, createSaveSlot, listSaveSlots, loadSaveSlot, deleteSaveSlot, getRestInfo, shortRest, longRest, getEquipmentCombatStats, getCharacterFeats, getTTSStatus, narrateLatest, cachedAudioUrl } from '../stores/api'
 import { useGameStore } from '../stores/gameStore'
 import type { StoryEntry, Attack, WorldMapData, SaveSlotSummary, RestInfo, CombatActionResult, EquipmentCombatStats, CharacterFeatsResponse, SkillCheckResolution, GameEvent } from '../types'
 import SkillCheckResolutionCard from '../components/SkillCheckResolutionCard'
@@ -174,9 +174,11 @@ export default function GameView() {
   // Streamed-turn lifecycle. One active turn at a time, identified by a
   // token: unmount / gid change aborts its fetch and invalidates every
   // late chunk, `done`, and post-stream refresh from the old turn.
+  const updatesRef = useRef<AbortController | null>(null)
   const activeTurnRef = useRef<AbortController | null>(null)
   const beginTurn = (): AbortController | null => {
     if (activeTurnRef.current) return null
+    updatesRef.current?.abort()
     const token = new AbortController()
     activeTurnRef.current = token
     return token
@@ -261,6 +263,7 @@ export default function GameView() {
     loadState()
     return () => {
       ignore = true
+      updatesRef.current?.abort()
       if (activeTurnRef.current) {
         activeTurnRef.current.abort()
         setLoading(false)
@@ -397,14 +400,27 @@ export default function GameView() {
     setLoading(true)
     resetStreamingText()
     try {
+      let committed = false
       let receivedEvents = 0
       await streamPlayerAction(
         gid,
         action,
         (chunk) => appendStreamingChunk(token, chunk),
-        async (combatActive, suggestions, resolution, events) => {
+        async (combatActive, suggestions, resolution, events, turn) => {
           if (!isCurrentTurn(token)) return
-          if (combatActive) {
+          if (turn) {
+            useGameStore.getState().commitTurn(turn, optimisticEntry)
+            committed = true
+            updatesRef.current = token
+            void fetchTurnUpdates(gid, turn.id, token.signal).then((result) => {
+              const store = useGameStore.getState()
+              if (token.signal.aborted || result.turn_id !== store.lastTurn) return
+              store.applyUpdates(result)
+              setActionSuggestions(result.action_suggestions)
+            }).catch(() => {
+              // The mechanical turn is committed. The next action joins any pending analysis.
+            })
+          } else if (combatActive) {
             // Single combat refresh for the turn, awaited by the SSE client
             // so it cannot race the commit below.
             const combat = await getCombatState(gid)
@@ -430,7 +446,7 @@ export default function GameView() {
         token.signal,
       )
       if (!isCurrentTurn(token)) return
-      addToStory({ role: 'dm', content: streamingRef.current, timestamp: new Date().toISOString() })
+      if (!committed) addToStory({ role: 'dm', content: streamingRef.current, timestamp: new Date().toISOString() })
       resetStreamingText()
       maybeAutoNarrate()
     } catch {
