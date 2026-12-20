@@ -6,6 +6,7 @@ from uuid import uuid4
 from starlette.background import BackgroundTask
 from app.api.combat import combat_snapshot
 from app.engine.turn_completion import complete_turn
+from app.engine.tool_budget import action_cost
 import logging
 from time import perf_counter
 from app.utils.time_utils import utcnow
@@ -533,57 +534,16 @@ def _resolve_game_actions(
 
     events: list[GameEvent] = []
 
-    # Check if any combat actions are present
-    has_combat = any(
-        a.get("function") in ("attack", "damage", "roll_initiative")
-        for a in game_actions or []
-        if isinstance(a, dict)
-    )
-
-    # Check if any spell actions are present
-    has_spell = any(
-        a.get("function") in ("cast_spell", _AOE_SPELL_ACTION)
-        for a in game_actions or []
-        if isinstance(a, dict)
-    )
-
-    # Check if any inventory actions are present (Phase 4)
-    has_inventory = any(
-        a.get("function") in _INVENTORY_ACTIONS
-        for a in game_actions or []
-        if isinstance(a, dict)
-    )
-
-    # Check if any condition actions are present (Phase 5)
-    has_condition = any(
-        a.get("function") in _CONDITION_ACTIONS
-        for a in game_actions or []
-        if isinstance(a, dict)
-    )
-
-    # Load encounter if combat actions (or spell damage coupling) need it
-    encounter: Encounter | None = None
-    if has_combat and game_state.get("combat"):
+    functions = {a["function"] for a in game_actions if isinstance(a, dict) and isinstance(a.get("function"), str)}
+    has_spell = bool(functions & {"cast_spell", _AOE_SPELL_ACTION})
+    has_inventory = bool(functions.intersection(_INVENTORY_ACTIONS))
+    encounter = None
+    if game_state.get("combat") and functions:
         try:
             encounter = Encounter.from_dict(game_state["combat"])
-        except Exception as e:
-            logger.error(f"Failed to load encounter from game_state: {e}")
-
-    # An encounter is also useful for spell-damage coupling even without
-    # explicit combat actions (a cast_spell targeting a combatant).
-    if encounter is None and has_spell and game_state.get("combat"):
-        try:
-            encounter = Encounter.from_dict(game_state["combat"])
-        except Exception as e:
-            logger.error(f"Failed to load encounter for spell coupling: {e}")
-
-    # An encounter is also needed for condition actions targeting a combatant
-    # (apply_condition / remove_condition with a combatant_id target).
-    if encounter is None and has_condition and game_state.get("combat"):
-        try:
-            encounter = Encounter.from_dict(game_state["combat"])
-        except Exception as e:
-            logger.error(f"Failed to load encounter for condition coupling: {e}")
+        except Exception:
+            logger.exception("Cannot resolve actions against corrupt combat state")
+            return [], game_state
 
     # Load spellbook if spell actions exist and a character is available
     spellbook = None
@@ -608,6 +568,7 @@ def _resolve_game_actions(
         except Exception as e:
             logger.error(f"Failed to load inventory for DM item actions: {e}")
 
+    player = next((c for c in encounter.combatants if c.id == "player"), None) if encounter else None
     for action in game_actions or []:
         if not isinstance(action, dict):
             continue
@@ -616,7 +577,12 @@ def _resolve_game_actions(
         args = action.get("args", {})
         if not isinstance(args, dict):
             args = {}
+        if player and character:
+            old_hp, old_ac = character.current_hp, character.armor_class
+            old_combat_hp = player.current_hp
         try:
+            cost = action_cost(encounter, func, args)
+            before_events = len(events)
             if func == "roll_dice":
                 sides = args.get("sides", 20)
                 modifier = args.get("modifier", 0)
@@ -767,6 +733,8 @@ def _resolve_game_actions(
                                 target_combatant, save_ability
                             )
 
+                if target_id and target_id != "player" and target_combatant is None:
+                    raise ValueError("Spell target is not in the encounter")
                 caster_mod = _caster_modifier_for_character(character, spellbook)
                 active_conditions = game_state.get("conditions", []) or []
 
@@ -883,7 +851,7 @@ def _resolve_game_actions(
                 if not aoe_spell_id:
                     logger.warning("Skipping cast_spell_aoe action: missing spell_id")
                     continue
-                target_ids = args.get("target_ids") or []
+                target_ids = list(dict.fromkeys(args.get("target_ids") or []))
                 if not target_ids or encounter is None:
                     # AoE needs both a target list and a live encounter.
                     from app.engine.spells import get_spell as _get_spell_aoe
@@ -1235,8 +1203,20 @@ def _resolve_game_actions(
                     game_state.pop("concentration", None)
             else:
                 logger.warning(f"Unknown game_action function: {func}")
+            if cost and len(events) > before_events and events[before_events].data.get("success", True):
+                encounter.current_combatant.spent_actions.append(cost)
         except Exception as e:
             logger.error(f"Failed to resolve game action {func}: {e}")
+        finally:
+            # Damage and potions affect the sheet directly, while attacks
+            # and targeted spells operate on the encounter's player.
+            if player and character:
+                if character.current_hp != old_hp:
+                    player.current_hp = character.current_hp
+                elif player.current_hp != old_combat_hp:
+                    character.current_hp = player.current_hp
+                if character.armor_class != old_ac:
+                    player.armor_class = character.armor_class
 
     # Persist spellbook back to character.spells if it was loaded/mutated
     if spellbook_loaded and spellbook is not None:
@@ -2073,6 +2053,7 @@ Boss: {_boss_for_dm(game_state)}
         # can incorporate actual dice results. This replaces the old flow where
         # narration was streamed first and game actions resolved after.
         game_events: list[GameEvent] = []
+        game_actions = []
         try:
             # The narration prompt says that absent CHECK_RESULTS imply no
             # check. Planning happens before those results can exist.
@@ -2107,6 +2088,9 @@ Boss: {_boss_for_dm(game_state)}
                 + json.dumps(outcomes, ensure_ascii=False, separators=(",", ":"))
             )
 
+        if game_actions and not game_events:
+            narration_prompt += "\nThe engine rejected the proposed actions. Do not narrate success or state changes."
+
         # ---- Phase 3: Stream narration (reflects check results) ----
         collected: list[str] = []
         try:
@@ -2133,7 +2117,8 @@ Boss: {_boss_for_dm(game_state)}
         now = utcnow().isoformat()
         log = story_log + [
             {"role": "player", "content": action.action, "timestamp": now},
-            {"role": "dm", "content": narration, "timestamp": now},
+            {"role": "dm", "content": narration, "timestamp": now,
+             "mechanics": {"actions": game_actions, "events": [e.to_dict() for e in game_events]}},
         ]
         changes = {"story_log": json.dumps(log), "game_state": json.dumps(game_state)}
         # Compare and write in one statement so a slower turn cannot overwrite
