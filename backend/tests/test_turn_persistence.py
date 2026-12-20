@@ -108,3 +108,28 @@ def test_superseded_turn_cannot_return_old_suggestions(client, turn_save):
     assert first["id"] != second["id"]
     result = client.post(f"/api/game/{turn_save.id}/turns/{first['id']}/updates")
     assert result.status_code == 409
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_owned_potion_skips_planner_and_applies_once(client, db_session, turn_save, character, monkeypatch, stream):
+    from unittest.mock import AsyncMock
+    from app.engine.inventory import Inventory, create_potion
+
+    inventory = Inventory()
+    inventory.add_item(create_potion("Healing Potion", "Restores HP", uses=1))
+    character.inventory = json.dumps(inventory.to_dict())
+    character.current_hp = 10
+    db_session.commit()
+    planner = AsyncMock(side_effect=AssertionError("Unexpected planning call"))
+    monkeypatch.setattr(game, "_plan_game_actions", planner)
+    monkeypatch.setattr(game, "_dm_actionable_narrate", planner)
+    path = f"/api/game/{turn_save.id}/action" + ("/stream" if stream else "")
+    response = client.post(path, json={"action": "Drink a healing potion"})
+    assert response.status_code == 200
+    planner.assert_not_awaited()
+    db_session.refresh(character)
+    db_session.refresh(turn_save)
+    assert 13 <= character.current_hp <= 20
+    mechanics = json.loads(turn_save.story_log)[-1]["mechanics"]
+    assert [a["function"] for a in mechanics["actions"]] == ["use_item"]
+    assert len(mechanics["events"]) == 1

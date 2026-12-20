@@ -2,25 +2,27 @@
 Game API — manages the active game session, DM narration, and player actions.
 """
 import json
-from uuid import uuid4
-from starlette.background import BackgroundTask
-from app.api.combat import combat_snapshot
-from app.engine.turn_completion import complete_turn
-from app.engine.tool_budget import action_cost
 import logging
 from time import perf_counter
-from app.utils.time_utils import utcnow
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 if TYPE_CHECKING:
     from app.engine.combat import Combatant
 
+from app.api.combat import combat_snapshot
+from app.engine.turn_completion import complete_turn
+from app.engine.tool_budget import action_cost
+from app.engine.action_registry import validate_actions
+from app.engine.action_router import route_action
+from app.utils.time_utils import utcnow
 from app.models.database import get_db, get_session_factory
 from app.models.models import GameSave, Character, World
 from app.llm.action_planner import get_action_planner_module
@@ -504,6 +506,32 @@ def _concentration_for_dm(game_state: dict[str, Any], character: "Character | No
     return "\n".join(lines)
 
 
+def _tool_failure(action: dict) -> GameEvent | None:
+    """Preserve failure cards for invalid requests without executing them."""
+    args = action.get("args")
+    if not isinstance(args, dict):
+        return None
+    function = action.get("function")
+    if function == "give_item":
+        return GameEvent.loot(
+            "Item not granted", "give", str(args.get("item_name", ""))[:200], "misc",
+            success=False, message="Invalid item details.",
+        )
+    if function in ("apply_condition", "remove_condition"):
+        return GameEvent.condition_applied(
+            "Condition unchanged", "applied" if function == "apply_condition" else "removed",
+            str(args.get("condition", ""))[:64], str(args.get("target", "player"))[:128],
+            success=False, message="Unknown condition or invalid arguments.",
+        )
+    if function in ("cast_spell", "cast_spell_aoe"):
+        spell = str(args.get("spell_id", ""))[:128]
+        return GameEvent.spell_cast(
+            "Cast failed", spell, spell, 0, "", None, False,
+            message="Invalid spell arguments or targets.",
+        )
+    return None
+
+
 def _resolve_game_actions(
     game_actions: list[dict],
     game_state: dict[str, Any],
@@ -534,11 +562,17 @@ def _resolve_game_actions(
 
     events: list[GameEvent] = []
 
-    functions = {a["function"] for a in game_actions if isinstance(a, dict) and isinstance(a.get("function"), str)}
+    rejected = []
+    game_actions = validate_actions(game_actions, rejected=rejected)
+    for invalid in rejected:
+        failure = _tool_failure(invalid)
+        if failure:
+            events.append(failure)
+    functions = {a["function"] for a in game_actions}
     has_spell = bool(functions & {"cast_spell", _AOE_SPELL_ACTION})
     has_inventory = bool(functions.intersection(_INVENTORY_ACTIONS))
     encounter = None
-    if game_state.get("combat") and functions:
+    if game_state.get("combat") and functions and game_state.get("in_combat", True):
         try:
             encounter = Encounter.from_dict(game_state["combat"])
         except Exception:
@@ -569,14 +603,8 @@ def _resolve_game_actions(
             logger.error(f"Failed to load inventory for DM item actions: {e}")
 
     player = next((c for c in encounter.combatants if c.id == "player"), None) if encounter else None
-    for action in game_actions or []:
-        if not isinstance(action, dict):
-            continue
-        func = action.get("function", "")
-        label = action.get("label", "Unknown")
-        args = action.get("args", {})
-        if not isinstance(args, dict):
-            args = {}
+    for action in game_actions:
+        func, label, args = action["function"], action["label"], action["args"]
         if player and character:
             old_hp, old_ac = character.current_hp, character.armor_class
             old_combat_hp = player.current_hp
@@ -1430,6 +1458,30 @@ async def _apply_turn_updates(
     return updated_state, _extract_action_suggestions(result)
 
 
+def _resolved_prompt(user_prompt: str, game_actions: list[dict], game_events: list[GameEvent]) -> str:
+    check_results = _format_check_results(game_events)
+    narration_prompt = user_prompt
+    if check_results:
+        narration_prompt += "\n\n" + check_results
+
+    # The original scene describes the pre-turn state. Include actual
+    # tool outcomes so the narrator knows about hits, spent slots, etc.
+    outcomes = [
+        {"type": event.type.value, "label": event.label, "data": event.data}
+        for event in game_events if event.type != GameEventType.DICE_ROLL
+    ]
+    if outcomes:
+        narration_prompt += (
+            "\n\nEngine events (authoritative, check_prompt awaits a player roll):\n"
+            + json.dumps(outcomes, ensure_ascii=False, separators=(",", ":"))
+        )
+
+    if game_actions and not game_events:
+        narration_prompt += "\nThe engine rejected the proposed actions. Do not narrate success or state changes."
+
+    return narration_prompt
+
+
 def _format_check_results(game_events: list[GameEvent]) -> str:
     """Format resolved game events as text for the narration prompt.
 
@@ -1888,7 +1940,7 @@ async def player_action(game_id: int, action: PlayerAction, db: Session = Depend
     # Build context using context manager
     recent_context = context_manager.build_context(
         story_log=story_log,
-        summary=summary,
+        summary=summary, player_action=action.action,
     )
     
     base_context = f"""\
@@ -1922,35 +1974,36 @@ Boss: {_boss_for_dm(game_state)}
 
 {base_context}"""
 
-    narration, game_actions = await _dm_actionable_narrate(situation=user_prompt)
+    game_actions = route_action(action.action, game_state, character)
+    routed = game_actions is not None
+    if game_actions is None:
+        narration, game_actions = await _dm_actionable_narrate(situation=user_prompt)
     game_events, game_state = _resolve_game_actions(game_actions, game_state, character=character)
-
-    # If checks were resolved, re-narrate with the actual results so the
-    # narrative reflects the dice outcome (not a fabricated one).
-    check_results = _format_check_results(game_events)
-    if check_results:
-        narration = await _dm_narrate(
-            situation=user_prompt + "\n\n" + check_results
-        )
+    if routed or _format_check_results(game_events) or (game_actions and not game_events):
+        narration = await _dm_narrate(situation=_resolved_prompt(user_prompt, game_actions, game_events))
 
     # One turn-updates prediction (quests, mood, flags, suggestions)
     game_state, action_suggestions = await _apply_turn_updates(narration, game_state)
+    game_state.pop("_turn", None)
 
     # Log the exchange
     story_log.append({"role": "player", "content": action.action, "timestamp": utcnow().isoformat()})
     story_log.append({"role": "dm", "content": narration, "timestamp": utcnow().isoformat()})
+    story_log[-1]["mechanics"] = {"actions": game_actions, "events": [e.to_dict() for e in game_events]}
     save.story_log = json.dumps(story_log)
     save.game_state = json.dumps(game_state)
     save.updated_at = utcnow()
 
     # Check if we need to summarize
     if context_manager.should_summarize(story_log, summary):
-        # Summarize asynchronously (we'll await it since this is already an async function)
-        new_summary = await context_manager.summarize_story(story_log, summary)
-        save.story_summary = json.dumps(new_summary.to_dict())
-        # Update current_act from summary if provided
-        if new_summary.current_act:
-            save.current_act = new_summary.current_act
+        try:
+            new_summary = await context_manager.summarize_story(story_log, summary)
+        except RuntimeError:
+            logger.warning("Deferring failed summary for game %s", game_id)
+        else:
+            if new_summary.summary:
+                save.story_summary = json.dumps(new_summary.to_dict())
+                save.current_act = new_summary.current_act or save.current_act
 
     db.commit()
 
@@ -1996,7 +2049,7 @@ async def player_action_stream(game_id: int, action: PlayerAction, session_facto
         # Build context using context manager
         recent_context = context_manager.build_context(
             story_log=story_log,
-            summary=summary,
+            summary=summary, player_action=action.action,
         )
         
         base_context = f"""\
@@ -2061,7 +2114,9 @@ Boss: {_boss_for_dm(game_state)}
                 f"{base_context}\nRecent events: {recent_context}\n"
                 f"Player action: {action.action}"
             )
-            game_actions = await _plan_game_actions(situation=planning_context)
+            game_actions = route_action(action.action, gs, stored_character)
+            if game_actions is None:
+                game_actions = await _plan_game_actions(situation=planning_context)
             game_events, gs = _resolve_game_actions(
                 game_actions, gs, character=stored_character
             )
@@ -2071,25 +2126,7 @@ Boss: {_boss_for_dm(game_state)}
         planned = perf_counter()
 
         # ---- Phase 2: Build augmented prompt with check results ----
-        check_results = _format_check_results(game_events)
-        narration_prompt = user_prompt
-        if check_results:
-            narration_prompt += "\n\n" + check_results
-
-        # The original scene describes the pre-turn state. Include actual
-        # tool outcomes so the narrator knows about hits, spent slots, etc.
-        outcomes = [
-            {"type": event.type.value, "label": event.label, "data": event.data}
-            for event in game_events if event.type != GameEventType.DICE_ROLL
-        ]
-        if outcomes:
-            narration_prompt += (
-                "\n\nEngine events (authoritative, check_prompt awaits a player roll):\n"
-                + json.dumps(outcomes, ensure_ascii=False, separators=(",", ":"))
-            )
-
-        if game_actions and not game_events:
-            narration_prompt += "\nThe engine rejected the proposed actions. Do not narrate success or state changes."
+        narration_prompt = _resolved_prompt(user_prompt, game_actions, game_events)
 
         # ---- Phase 3: Stream narration (reflects check results) ----
         collected: list[str] = []
@@ -2166,7 +2203,7 @@ Boss: {_boss_for_dm(game_state)}
                 },
                 "game_state": {k: v for k, v in game_state.items() if k not in ("_turn", "combat")},
                 "combat": combat_snapshot(game_state),
-                "entries": log[-2:],
+                "entries": [{k: e[k] for k in ("role", "content", "timestamp")} for e in log[-2:]],
             },
         })
 
@@ -2254,6 +2291,9 @@ def get_game_state(game_id: int, db: Session = Depends(get_db)):
             "char_class": save.character.char_class,
             "level": save.character.level,
             "hp": save.character.current_hp,
+            "inventory": save.character.inventory,
+            "spells": save.character.spells,
+            "armor_class": save.character.armor_class,
             "max_hp": save.character.max_hp,
             "gold": save.character.gold,
             "alignment": save.character.alignment,

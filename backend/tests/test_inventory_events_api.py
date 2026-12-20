@@ -245,7 +245,7 @@ class TestNonStreamingInventoryEvents:
         with mock_action_llm("You drink it.", _remove(potion_id)):
             response = client.post(
                 f"/api/game/{save.id}/action",
-                json={"action": "I use the potion."},
+                json={"action": "I discard the potion."},
             )
         events = response.json()["game_events"]
         ev = [e for e in events if e["type"] == "loot"][0]

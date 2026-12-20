@@ -36,13 +36,14 @@ A browser-based single-player DnD game where an LLM acts as the Dungeon Master. 
 
 ### Streamed player turns
 
-A normal streamed turn uses three model calls, down from six. Provider retries and periodic story summaries can add calls.
+A streamed turn waits for one model call when an exact command resolves locally, or two when it needs the DSPy planner. These counts exclude retries and unfinished analysis from the previous turn.
 
-1. The DSPy planner proposes structured actions. The game engine resolves them against a snapshot of the save and character.
-2. The narrator streams prose using the engine's dice results and other events. A requested player check stays pending.
-3. A single DSPy prediction extracts quest changes, NPC reactions, flags and suggested actions. The server applies those changes before saving.
+1. Join any unfinished analysis for this save. Build bounded campaign context from the rolling summary, recent entries and relevant history.
+2. Route unambiguous commands against the current character and encounter. Send ambiguous actions to the structured planner. Validate both sources against the tool registry before running the engine. Store the mechanical actions and results alongside the DM story entry.
+3. Stream narration based on resolved outcomes. Commit the story, mechanical state, character changes and pending analysis ID together. A conflicting write or empty narration produces an SSE error. The terminal event carries committed story entries, combat state, character changes and game state for a single Zustand update.
+4. After the response, analyze quests, NPC reactions, flags and suggestions and roll the summary forward when needed. The browser requests the result at `POST /api/game/{game_id}/turns/{turn_id}/updates` without blocking input. It discards stale results. A worker-local lock joins concurrent requests. A conditional database write prevents duplicate application across workers. A pending marker allows the next request to resume interrupted work.
 
-The server holds no database session during model calls on this path. It checks the save timestamp when writing and checks character values when persisting mechanical changes. A conflict or empty narration produces an SSE error. The server sends game events and `done` only after commit. Timing logs record planning, first chunk, post-narration work and total elapsed time without the player's text.
+The streamed path releases database sessions during inference. Timing logs measure planning, first chunk and time to mechanical commit. The non-streaming action endpoint still returns suggestions inline.
 
 ## Game Flow
 
