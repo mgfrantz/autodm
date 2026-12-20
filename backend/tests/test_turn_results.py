@@ -17,3 +17,35 @@ def test_resolved_rolls_reach_narrator_with_actual_outcomes():
 
 def test_pending_checks_have_no_fabricated_outcome():
     assert _format_check_results([GameEvent.check_prompt(skill="Stealth", dc=15)]) == ""
+
+
+def test_planner_and_narrator_receive_distinct_context(client, db_session, character, world, monkeypatch):
+    from app.api import game
+    from app.models.models import GameSave
+
+    save = GameSave(name="Vault", character_id=character.id, world_id=world.id)
+    db_session.add(save)
+    db_session.commit()
+    prompts = {}
+
+    async def plan(situation):
+        prompts["plan"] = situation
+        return [
+            {"function": "roll_dice", "label": "Spot trap", "args": {"dc": 30}},
+            {"function": "give_item", "label": "Key", "args": {"item_name": "Iron key"}},
+        ]
+
+    async def narrate(user_prompt):
+        prompts["narrate"] = user_prompt
+        yield "A key glints."
+
+    monkeypatch.setattr(game, "_plan_game_actions", plan)
+    monkeypatch.setattr(game, "stream_narration_dspy", narrate)
+    response = client.post(f"/api/game/{save.id}/action/stream", json={"action": "Search the vault"})
+    assert "done" in response.text
+    assert "Search the vault" in prompts["plan"]
+    assert "Narrate the outcome" not in prompts["plan"]
+    assert "vs DC 30 → FAILURE" in prompts["narrate"]
+    assert "Iron key" in prompts["narrate"]
+    db_session.refresh(character)
+    assert "Iron key" in character.inventory

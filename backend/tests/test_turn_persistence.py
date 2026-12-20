@@ -43,3 +43,22 @@ def test_empty_narration_does_not_commit(client, db_session, turn_save, monkeypa
     assert events[-1]["type"] == "error"
     db_session.refresh(turn_save)
     assert json.loads(turn_save.story_log) == []
+
+
+def test_character_conflict_rolls_back_story(client, db_session, turn_save, character, monkeypatch):
+    async def plan(situation):
+        return [{"function": "give_item", "label": "Key", "args": {"item_name": "Iron key"}}]
+
+    async def stream(user_prompt):
+        yield "You find a key."
+        character.inventory = '[{"name":"Newer item"}]'
+        db_session.commit()
+
+    monkeypatch.setattr(game, "_plan_game_actions", plan)
+    monkeypatch.setattr(game, "stream_narration_dspy", stream)
+    events = _play(client, turn_save)
+    assert events[-1]["type"] == "error"
+    db_session.refresh(turn_save)
+    db_session.refresh(character)
+    assert json.loads(turn_save.story_log) == []
+    assert json.loads(character.inventory) == [{"name": "Newer item"}]

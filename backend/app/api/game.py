@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 from app.models.database import get_db, get_session_factory
 from app.models.models import GameSave, Character, World
+from app.llm.action_planner import get_action_planner_module
 from app.llm.dspy_config import ensure_dspy_configured
 from app.llm.dspy_modules import (
     get_dm_narration_module,
@@ -103,6 +104,25 @@ async def _dm_actionable_narrate(situation: str) -> tuple[str, list[dict]]:
         if not isinstance(actions, list):
             actions = []
         return narration, actions
+    return await run_in_threadpool(_call)
+
+
+async def _plan_game_actions(situation: str) -> list[dict]:
+    """Plan structured game_actions only, via DSPy (threadpool).
+
+    Actions-only counterpart to :func:`_dm_actionable_narrate` for the
+    streaming path: Phase 1 resolves the actions before narration is
+    streamed, so generating narration here would discard it. Returns
+    ``[]`` on failure / non-list output.
+    """
+    def _call() -> list[dict]:
+        ensure_dspy_configured()
+        module = get_action_planner_module()
+        result = module(situation=situation)
+        actions = getattr(result, "game_actions", None) or []
+        if not isinstance(actions, list):
+            return []
+        return [a for a in actions if isinstance(a, dict)]
     return await run_in_threadpool(_call)
 
 
@@ -2037,7 +2057,13 @@ Boss: {_boss_for_dm(game_state)}
         # narration was streamed first and game actions resolved after.
         game_events: list[GameEvent] = []
         try:
-            _, game_actions = await _dm_actionable_narrate(situation=user_prompt)
+            # The narration prompt says that absent CHECK_RESULTS imply no
+            # check. Planning happens before those results can exist.
+            planning_context = (
+                f"{base_context}\nRecent events: {recent_context}\n"
+                f"Player action: {action.action}"
+            )
+            game_actions = await _plan_game_actions(situation=planning_context)
             game_events, gs = _resolve_game_actions(
                 game_actions, gs, character=stored_character
             )
@@ -2051,6 +2077,18 @@ Boss: {_boss_for_dm(game_state)}
         narration_prompt = user_prompt
         if check_results:
             narration_prompt += "\n\n" + check_results
+
+        # The original scene describes the pre-turn state. Include actual
+        # tool outcomes so the narrator knows about hits, spent slots, etc.
+        outcomes = [
+            {"type": event.type.value, "label": event.label, "data": event.data}
+            for event in game_events if event.type != GameEventType.DICE_ROLL
+        ]
+        if outcomes:
+            narration_prompt += (
+                "\n\nEngine events (authoritative, check_prompt awaits a player roll):\n"
+                + json.dumps(outcomes, ensure_ascii=False, separators=(",", ":"))
+            )
 
         # ---- Phase 3: Stream narration (reflects check results) ----
         collected: list[str] = []

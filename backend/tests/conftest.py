@@ -66,6 +66,7 @@ def mock_game_llm_calls():
     mock_dm_actionable = _mock_module(
         dspy.Prediction(narration="The door creaks.", game_actions=[])
     )
+    mock_action_planner = _mock_module(dspy.Prediction(game_actions=[]))
     mock_quests = _mock_module(dspy.Prediction(
         quests_offered=[], quests_completed=[], quests_failed=[],
         information_revealed=[],
@@ -80,7 +81,7 @@ def mock_game_llm_calls():
 
     with patch("app.api.game.ensure_dspy_configured"), \
          patch("app.api.game.get_dm_narration_module", return_value=mock_dm_narration), \
-         patch("app.api.game.get_dm_actionable_narration_module", return_value=mock_dm_actionable), \
+         patch("app.api.game.get_action_planner_module", return_value=mock_action_planner), \
          patch("app.api.game.stream_narration_dspy", new=_fake_stream), \
          patch("app.api.game.get_quest_detection_module", return_value=mock_quests), \
          patch("app.api.game.get_npc_mood_detection_module", return_value=mock_npc_mood), \

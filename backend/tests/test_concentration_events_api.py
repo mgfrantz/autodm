@@ -132,8 +132,8 @@ def mock_action_llm(narration="You cast a spell.", game_actions=None):
 @contextmanager
 def mock_stream_llm(narration="You cast a spell.", game_actions=None):
     with patch("app.api.game.stream_narration_dspy", new=_fake_stream), \
-    patch("app.api.game._dm_actionable_narrate", new=AsyncMock(
-        return_value=(narration, game_actions or [])
+    patch("app.api.game._plan_game_actions", new=AsyncMock(
+        return_value=game_actions or []
     )), \
     patch("app.api.game._resolve_skill_check", return_value={}), \
     patch("app.api.game._detect_and_update_quests", side_effect=lambda n, gs: (gs, [])), \
