@@ -62,3 +62,49 @@ def test_character_conflict_rolls_back_story(client, db_session, turn_save, char
     db_session.refresh(character)
     assert json.loads(turn_save.story_log) == []
     assert json.loads(character.inventory) == [{"name": "Newer item"}]
+
+
+@pytest.mark.asyncio
+async def test_done_precedes_analysis_and_next_request_can_recover(
+    db_session, turn_save, monkeypatch,
+):
+    from sqlalchemy.orm import sessionmaker
+    from unittest.mock import AsyncMock
+
+    factory = sessionmaker(bind=db_session.get_bind())
+    async def plan(situation):
+        return [{"function": "damage", "args": {"target_id": "player", "amount": 4}}]
+
+    async def analyze(narration, state):
+        state["world_state"] = {"story_flags": {"found": True}}
+        return state, ["Explore"]
+
+    monkeypatch.setattr(game, "_plan_game_actions", plan)
+    analysis = AsyncMock(side_effect=analyze)
+    monkeypatch.setattr(game, "_apply_turn_updates", analysis)
+    response = await game.player_action_stream(turn_save.id, game.PlayerAction(action="Look"), factory)
+    events = [json.loads(chunk[5:]) async for chunk in response.body_iterator]
+    turn = events[-1]["turn"]
+    assert turn["character"] == {"hp": 41}
+    assert turn["entries"][0]["content"] == "Look"
+    analysis.assert_not_called()
+    db_session.refresh(turn_save)
+    assert json.loads(turn_save.game_state)["_turn"]["pending"]
+    assert turn_save.character.current_hp == 41
+
+    # Simulate an interrupted response. A later request can finish the work.
+    result = await game.turn_updates(turn_save.id, turn["id"], factory)
+    assert result["action_suggestions"] == ["Explore"]
+    assert result["updates"]["world_state"]["story_flags"]["found"]
+    await response.background()
+    analysis.assert_awaited_once()
+    db_session.refresh(turn_save)
+    assert json.loads(turn_save.game_state)["_turn"]["id"] == turn["id"]
+
+
+def test_superseded_turn_cannot_return_old_suggestions(client, turn_save):
+    first = _play(client, turn_save)[-1]["turn"]
+    second = _play(client, turn_save)[-1]["turn"]
+    assert first["id"] != second["id"]
+    result = client.post(f"/api/game/{turn_save.id}/turns/{first['id']}/updates")
+    assert result.status_code == 409

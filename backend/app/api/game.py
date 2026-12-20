@@ -2,6 +2,10 @@
 Game API — manages the active game session, DM narration, and player actions.
 """
 import json
+from uuid import uuid4
+from starlette.background import BackgroundTask
+from app.api.combat import combat_snapshot
+from app.engine.turn_completion import complete_turn
 import logging
 from time import perf_counter
 from app.utils.time_utils import utcnow
@@ -1863,9 +1867,26 @@ End with 2-3 clear choices for the player.
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
+async def _finish_turn(game_id, session_factory, turn_id=None):
+    return await complete_turn(
+        game_id, session_factory, _apply_turn_updates, get_context_manager(), turn_id
+    )
+
+
+@router.post("/{game_id}/turns/{turn_id}/updates")
+async def turn_updates(game_id: int, turn_id: str, session_factory=Depends(get_session_factory)):
+    result = await _finish_turn(game_id, session_factory, turn_id)
+    if result is None:
+        raise HTTPException(status_code=409, detail="Turn is no longer current")
+    return result
+
+
 @router.post("/{game_id}/action", response_model=DMResponse)
-async def player_action(game_id: int, action: PlayerAction, db: Session = Depends(get_db)):
+async def player_action(game_id: int, action: PlayerAction, db: Session = Depends(get_db),
+                        session_factory=Depends(get_session_factory)):
     """Process a player action and get DM response."""
+    await _finish_turn(game_id, session_factory)
+    db.expire_all()
     save = db.query(GameSave).filter(GameSave.id == game_id).first()
     if not save:
         raise HTTPException(status_code=404, detail="Game not found")
@@ -1971,6 +1992,8 @@ async def player_action_stream(game_id: int, action: PlayerAction, session_facto
     by a ``done`` event that carries combat state metadata.
     """
     started = perf_counter()
+    await _finish_turn(game_id, session_factory)
+    turn_id = uuid4().hex
     # Read phase: load the current game state in a short-lived session.
     db = session_factory()
     try:
@@ -2031,6 +2054,7 @@ Boss: {_boss_for_dm(game_state)}
         stored_character = character
         stored_game_state = game_state
         save_version = save.updated_at
+        current_act = save.current_act
         character_before = {
             field: getattr(character, field)
             for field in ("spells", "inventory", "current_hp", "armor_class")
@@ -2103,23 +2127,15 @@ Boss: {_boss_for_dm(game_state)}
             yield _sse({"type": "error", "message": "The DM returned no narration."})
             return
 
-        # Complete model work before opening the write transaction.
+        # The analysis marker is durable even if the browser disconnects.
         game_state = gs
-        # One turn-updates prediction (quests, mood, flags, suggestions)
-        game_state, action_suggestions = await _apply_turn_updates(narration, game_state)
-
+        game_state["_turn"] = {"id": turn_id, "pending": True, "end": len(story_log) + 2}
         now = utcnow().isoformat()
         log = story_log + [
             {"role": "player", "content": action.action, "timestamp": now},
             {"role": "dm", "content": narration, "timestamp": now},
         ]
         changes = {"story_log": json.dumps(log), "game_state": json.dumps(game_state)}
-        if context_manager.should_summarize(log, summary):
-            new_summary = await context_manager.summarize_story(log, summary)
-            changes["story_summary"] = json.dumps(new_summary.to_dict())
-            if new_summary.current_act:
-                changes["current_act"] = new_summary.current_act
-
         # Compare and write in one statement so a slower turn cannot overwrite
         # a newer save. Roll back both writes if character state also changed.
         character_changes = {
@@ -2154,9 +2170,29 @@ Boss: {_boss_for_dm(game_state)}
         for event in game_events:
             yield _sse({"type": "game_event", "event": event.to_dict()})
 
-        yield _sse({"type": "done", "combat_active": final_combat_active, "action_suggestions": action_suggestions, "game_events": [e.to_dict() for e in game_events]})
+        yield _sse({
+            "type": "done", "combat_active": final_combat_active,
+            "action_suggestions": [], "game_events": [e.to_dict() for e in game_events],
+            "turn": {
+                "id": turn_id, "game_id": game_id, "current_act": current_act,
+                "character": {
+                    "hp" if key == "current_hp" else key: value
+                    for key, value in character_changes.items()
+                },
+                "game_state": {k: v for k, v in game_state.items() if k not in ("_turn", "combat")},
+                "combat": combat_snapshot(game_state),
+                "entries": log[-2:],
+            },
+        })
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    async def finish_committed_turn():
+        try:
+            await _finish_turn(game_id, session_factory, turn_id)
+        except Exception:
+            logger.exception("Deferred turn %s needs recovery", turn_id)
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream",
+                             background=BackgroundTask(finish_committed_turn))
 
 
 @router.post("/{game_id}/resolve-check")
