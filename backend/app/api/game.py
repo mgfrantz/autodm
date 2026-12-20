@@ -3,6 +3,7 @@ Game API — manages the active game session, DM narration, and player actions.
 """
 import json
 import logging
+from time import perf_counter
 from app.utils.time_utils import utcnow
 from typing import TYPE_CHECKING, Any
 
@@ -1956,6 +1957,7 @@ async def player_action_stream(game_id: int, action: PlayerAction, session_facto
     to the story log once streaming completes. Emits ``chunk`` events followed
     by a ``done`` event that carries combat state metadata.
     """
+    started = perf_counter()
     # Read phase: load the current game state in a short-lived session.
     db = session_factory()
     try:
@@ -2037,6 +2039,8 @@ Boss: {_boss_for_dm(game_state)}
         except Exception as e:
             logger.error(f"Pre-narration game action resolution failed: {e}")
 
+        planned = perf_counter()
+
         # ---- Phase 2: Build augmented prompt with check results ----
         check_results = _format_check_results(game_events)
         narration_prompt = user_prompt
@@ -2047,12 +2051,17 @@ Boss: {_boss_for_dm(game_state)}
         collected: list[str] = []
         try:
             async for chunk in stream_narration_dspy(user_prompt=narration_prompt):
+                if not collected:
+                    logger.info("Turn %s first chunk in %.0f ms (planning complete at %.0f ms)",
+                                game_id, (perf_counter() - started) * 1000,
+                                (planned - started) * 1000)
                 collected.append(chunk)
                 yield _sse({"type": "chunk", "content": chunk})
         except Exception as exc:  # noqa: BLE001 - surface errors to the client
             yield _sse({"type": "error", "message": str(exc)})
             return
 
+        narrated = perf_counter()
         narration = "".join(collected)
         action_suggestions: list[str] = []
 
@@ -2108,6 +2117,11 @@ Boss: {_boss_for_dm(game_state)}
                 db.commit()
         finally:
             db.close()
+
+        completed = perf_counter()
+        logger.info("Turn %s completed in %.0f ms (post-narration %.0f ms, %d events)",
+                    game_id, (completed - started) * 1000,
+                    (completed - narrated) * 1000, len(game_events))
 
         # Refresh combat_active from the (possibly mutated) game_state.
         final_combat_active = gs.get("in_combat", False)
