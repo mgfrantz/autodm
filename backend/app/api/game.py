@@ -2017,6 +2017,11 @@ Boss: {_boss_for_dm(game_state)}
         # Store character and game_state for use in the async stream
         stored_character = character
         stored_game_state = game_state
+        save_version = save.updated_at
+        character_before = {
+            field: getattr(character, field)
+            for field in ("spells", "inventory", "current_hp", "armor_class")
+        }
     finally:
         db.close()
 
@@ -2063,60 +2068,57 @@ Boss: {_boss_for_dm(game_state)}
 
         narrated = perf_counter()
         narration = "".join(collected)
-        action_suggestions: list[str] = []
+        if not narration.strip():
+            yield _sse({"type": "error", "message": "The DM returned no narration."})
+            return
 
-        # ---- Phase 4: Persist everything in one pass ----
-        db = session_factory()
-        try:
-            save = db.query(GameSave).filter(GameSave.id == game_id).first()
-            if save:
-                log = json.loads(save.story_log)
-                now = utcnow().isoformat()
-                log.append({"role": "player", "content": action.action, "timestamp": now})
-                log.append({"role": "dm", "content": narration, "timestamp": now})
-                save.story_log = json.dumps(log)
-                save.updated_at = utcnow()
+        # Complete model work before opening the write transaction.
+        game_state = gs
+        # Detect and update quests
+        game_state, _info_revealed = _detect_and_update_quests(narration, game_state)
 
-                # Use the game_state mutated by game_actions (Phase 1).
-                game_state = gs
+        # Detect and update NPC mood
+        game_state = _detect_and_update_npc_mood(narration, game_state)
 
-                # Detect and update quests
-                game_state, _info_revealed = _detect_and_update_quests(narration, game_state)
+        # Detect and update game flags
+        game_state = _detect_and_update_game_flags(narration, game_state)
 
-                # Detect and update NPC mood
-                game_state = _detect_and_update_npc_mood(narration, game_state)
+        # Generate action suggestions
+        action_suggestions = _generate_action_suggestions(narration)
 
-                # Detect and update game flags
-                game_state = _detect_and_update_game_flags(narration, game_state)
+        now = utcnow().isoformat()
+        log = story_log + [
+            {"role": "player", "content": action.action, "timestamp": now},
+            {"role": "dm", "content": narration, "timestamp": now},
+        ]
+        changes = {"story_log": json.dumps(log), "game_state": json.dumps(game_state)}
+        if context_manager.should_summarize(log, summary):
+            new_summary = await context_manager.summarize_story(log, summary)
+            changes["story_summary"] = json.dumps(new_summary.to_dict())
+            if new_summary.current_act:
+                changes["current_act"] = new_summary.current_act
 
-                # Generate action suggestions
-                action_suggestions = _generate_action_suggestions(narration)
-
-                save.game_state = json.dumps(game_state)
-
-                # Persist character mutations from game actions (spells,
-                # inventory, HP, AC).
-                if stored_character is not None:
-                    save.character.spells = stored_character.spells
-                    save.character.inventory = stored_character.inventory
-                    save.character.current_hp = stored_character.current_hp
-                    save.character.armor_class = stored_character.armor_class
-
-                # Check if we need to summarize
-                local_summary = None
-                if save.story_summary and save.story_summary != "null":
-                    local_summary_data = json.loads(save.story_summary)
-                    local_summary = StorySummary.from_dict(local_summary_data)
-
-                if context_manager.should_summarize(log, local_summary):
-                    new_summary = await context_manager.summarize_story(log, local_summary)
-                    save.story_summary = json.dumps(new_summary.to_dict())
-                    if new_summary.current_act:
-                        save.current_act = new_summary.current_act
-
+        # Compare and write in one statement so a slower turn cannot overwrite
+        # a newer save. Roll back both writes if character state also changed.
+        character_changes = {
+            field: getattr(stored_character, field)
+            for field, before in character_before.items()
+            if getattr(stored_character, field) != before
+        }
+        with session_factory() as db:
+            saved = db.query(GameSave).filter_by(id=game_id, updated_at=save_version).update(
+                changes, synchronize_session=False
+            )
+            if saved and character_changes:
+                saved = db.query(Character).filter_by(
+                    id=stored_character.id, **character_before
+                ).update(character_changes, synchronize_session=False)
+            if saved:
                 db.commit()
-        finally:
-            db.close()
+
+        if not saved:
+            yield _sse({"type": "error", "message": "Game changed during this turn. Reload to continue."})
+            return
 
         completed = perf_counter()
         logger.info("Turn %s completed in %.0f ms (post-narration %.0f ms, %d events)",
@@ -2124,7 +2126,7 @@ Boss: {_boss_for_dm(game_state)}
                     (completed - narrated) * 1000, len(game_events))
 
         # Refresh combat_active from the (possibly mutated) game_state.
-        final_combat_active = gs.get("in_combat", False)
+        final_combat_active = game_state.get("in_combat", False)
 
         # Emit game_event SSE events after narration.
         for event in game_events:
