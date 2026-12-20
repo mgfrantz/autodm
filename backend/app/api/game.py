@@ -24,12 +24,9 @@ from app.llm.dspy_modules import (
     get_dm_narration_module,
     get_dm_actionable_narration_module,
     stream_narration_dspy,
-    get_quest_detection_module,
-    get_npc_mood_detection_module,
-    get_game_flags_detection_module,
-    get_action_suggestions_module,
     get_skill_check_resolver_module,
 )
+from app.llm.turn_updates import get_turn_updates_module
 from app.prompts.dm_prompts import ENCOUNTER_PROMPT
 from app.engine.dice import roll_d20, ability_modifier, proficiency_bonus, roll_dice
 from app.engine.game_events import GameEvent, GameEventType
@@ -1275,31 +1272,36 @@ def _compute_skill_modifier(character: Character, skill: str) -> int:
         return 0
 
 
-def _detect_and_update_quests(
-    narration: str,
+def _turn_update_list(result: Any, field: str) -> list[Any]:
+    """Return a turn-update field as a list, or [] if absent/malformed."""
+    value = getattr(result, field, None)
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
+def _apply_quest_updates(
+    result: Any,
     game_state: dict[str, Any],
 ) -> tuple[dict[str, Any], list[str]]:
-    """Detect quest events in DM narration and update the quest log.
+    """Apply quest fields from a turn-updates prediction to the quest log.
+
+    Deterministic: only quests offered/completed/failed are applied, and
+    completion/failure only affect currently-active quests (matched by
+    the quest engine's case-insensitive partial-title match).
 
     Returns:
         Tuple of (updated game_state, list of information_revealed strings)
     """
     quest_log = extract_quest_log_from_game_state(game_state)
-    existing_titles = [q.title for q in quest_log.get_quests_by_status("active")]
-
-    try:
-        ensure_dspy_configured()
-        module = get_quest_detection_module()
-        result = module(narration=narration, existing_quests=existing_titles)
-    except Exception as e:
-        logger = __import__("logging").getLogger(__name__)
-        logger.error(f"Quest detection failed: {e}")
-        return game_state, []
 
     # Process new quests offered
-    for quest_data in getattr(result, "quests_offered", []):
+    for quest_data in _turn_update_list(result, "quests_offered"):
+        if not isinstance(quest_data, dict):
+            continue
+        title = quest_data.get("title")
+        if not isinstance(title, str) or not title.strip():
+            continue
         quest_log.add_quest(
-            title=quest_data.get("title", "Untitled Quest"),
+            title=title.strip(),
             description=quest_data.get("description", ""),
             giver=quest_data.get("giver", ""),
             objective=quest_data.get("objective", ""),
@@ -1307,57 +1309,62 @@ def _detect_and_update_quests(
         )
 
     # Process quests completed
-    for title in getattr(result, "quests_completed", []):
-        quest = quest_log.find_quest_by_title(title)
+    for title in _turn_update_list(result, "quests_completed"):
+        if not isinstance(title, str) or not title.strip():
+            continue
+        quest = quest_log.find_quest_by_title(title.strip())
         if quest and quest.status == "active":
             quest_log.update_quest_status(quest.id, "completed")
 
     # Process quests failed
-    for title in getattr(result, "quests_failed", []):
-        quest = quest_log.find_quest_by_title(title)
+    for title in _turn_update_list(result, "quests_failed"):
+        if not isinstance(title, str) or not title.strip():
+            continue
+        quest = quest_log.find_quest_by_title(title.strip())
         if quest and quest.status == "active":
             quest_log.update_quest_status(quest.id, "failed")
 
     # Merge updated quest log back into game state
     updated_state = merge_quest_log_into_game_state(game_state, quest_log)
-    info_revealed = getattr(result, "information_revealed", [])
+    info_revealed = [
+        item for item in _turn_update_list(result, "information_revealed")
+        if isinstance(item, str)
+    ]
     return updated_state, info_revealed
 
 
-def _detect_and_update_npc_mood(
-    narration: str,
+def _apply_npc_mood_updates(
+    result: Any,
     game_state: dict[str, Any],
 ) -> dict[str, Any]:
-    """Detect NPC mood changes in DM narration and update world state.
+    """Apply NPC mood changes from a turn-updates prediction to world state.
 
-    Returns:
-        Updated game_state with NPC relationship changes applied.
+    Trust changes are clamped to -20..20 as per the signature contract.
+    Returns updated game_state with NPC relationship changes applied.
     """
     world_state = extract_world_state_from_game_state(game_state)
 
-    try:
-        ensure_dspy_configured()
-        module = get_npc_mood_detection_module()
-        result = module(narration=narration)
-    except Exception as e:
-        logger = __import__("logging").getLogger(__name__)
-        logger.error(f"NPC mood detection failed: {e}")
-        return game_state
-
     # Process each detected mood change
-    for mood_change_data in getattr(result, "npc_mood_changes", []):
-        npc_name = mood_change_data.get("npc_name", "").strip()
-        trust_change = mood_change_data.get("trust_change", 0)
-        reason = mood_change_data.get("reason", "")
-
+    for mood_change_data in _turn_update_list(result, "npc_mood_changes"):
+        if not isinstance(mood_change_data, dict):
+            continue
+        npc_name = mood_change_data.get("npc_name", "")
+        if not isinstance(npc_name, str):
+            continue
+        npc_name = npc_name.strip()
         if not npc_name:
             continue
 
+        try:
+            trust_change = int(mood_change_data.get("trust_change", 0))
+        except (TypeError, ValueError):
+            trust_change = 0
         # Clamp trust change to -20..20 as per signature documented output range.
         # This is a safety net in case the LLM violates the contract.
         trust_change = max(-20, min(20, trust_change))
 
         # Apply the change via world_state
+        reason = mood_change_data.get("reason", "")
         interaction_summary = reason or f"Mood detected as {mood_change_data.get('mood_change', 'unknown')}"
         world_state.update_npc_relationship(
             npc_name=npc_name,
@@ -1366,64 +1373,77 @@ def _detect_and_update_npc_mood(
         )
 
     # Merge updated world state back into game state
-    updated_state = merge_world_state_into_game_state(game_state, world_state)
-    return updated_state
+    return merge_world_state_into_game_state(game_state, world_state)
 
 
-def _detect_and_update_game_flags(
-    narration: str,
+def _apply_game_flag_updates(
+    result: Any,
     game_state: dict[str, Any],
 ) -> dict[str, Any]:
-    """Detect game flags to set/clear in DM narration and update world state.
+    """Apply flag set/clear fields from a turn-updates prediction.
 
-    Returns:
-        Updated game_state with flag changes applied.
+    Returns updated game_state with flag changes applied.
     """
     world_state = extract_world_state_from_game_state(game_state)
 
-    try:
-        ensure_dspy_configured()
-        module = get_game_flags_detection_module()
-        result = module(narration=narration)
-    except Exception as e:
-        logger = __import__("logging").getLogger(__name__)
-        logger.error(f"Game flags detection failed: {e}")
-        return game_state
-
     # Process flags to set
-    for flag_name in getattr(result, "flags_to_set", []):
-        if flag_name:  # Skip empty strings
+    for flag_name in _turn_update_list(result, "flags_to_set"):
+        if isinstance(flag_name, str) and flag_name.strip():  # Skip empty strings
             world_state.set_flag(flag_name.strip(), True)
 
     # Process flags to clear
-    for flag_name in getattr(result, "flags_to_clear", []):
-        if flag_name:  # Skip empty strings
+    for flag_name in _turn_update_list(result, "flags_to_clear"):
+        if isinstance(flag_name, str) and flag_name.strip():  # Skip empty strings
             world_state.clear_flag(flag_name.strip())
 
     # Merge updated world state back into game state
-    updated_state = merge_world_state_into_game_state(game_state, world_state)
-    return updated_state
+    return merge_world_state_into_game_state(game_state, world_state)
 
 
-def _generate_action_suggestions(
+def _extract_action_suggestions(result: Any) -> list[str]:
+    """Extract scene-aware action suggestions from a turn-updates prediction.
+
+    Filters out empty/None suggestions. Returns [] if absent/malformed.
+    """
+    return [
+        s.strip() for s in _turn_update_list(result, "action_suggestions")
+        if isinstance(s, str) and s.strip()
+    ]
+
+
+async def _apply_turn_updates(
     narration: str,
-) -> list[str]:
-    """Generate scene-aware action suggestions based on DM narration.
+    game_state: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """Run one turn-updates prediction off the event loop and apply it.
+
+    Replaces the four serial post-narration DSPy calls (quests, NPC mood,
+    game flags, action suggestions) with a single prediction, applied
+    deterministically in the original order (quests, then mood, then
+    flags). On any failure the original game_state is returned unchanged
+    with no suggestions, so the turn still persists.
 
     Returns:
-        List of 4-6 action suggestions, empty list on failure.
+        Tuple of (updated game_state, action suggestions)
     """
-    try:
+    quest_log = extract_quest_log_from_game_state(game_state)
+    existing_titles = [q.title for q in quest_log.get_quests_by_status("active")]
+
+    def _call():
         ensure_dspy_configured()
-        module = get_action_suggestions_module()
-        result = module(narration=narration)
-        suggestions = getattr(result, "action_suggestions", [])
-        # Ensure we return a list, filter out empty/None suggestions
-        return [s.strip() for s in suggestions if s and s.strip()]
+        module = get_turn_updates_module()
+        return module(narration=narration, existing_quests=existing_titles)
+
+    try:
+        result = await run_in_threadpool(_call)
     except Exception as e:
-        logger = __import__("logging").getLogger(__name__)
-        logger.error(f"Action suggestions generation failed: {e}")
-        return []
+        logger.error(f"Turn updates failed: {e}")
+        return game_state, []
+
+    updated_state, _info_revealed = _apply_quest_updates(result, game_state)
+    updated_state = _apply_npc_mood_updates(result, updated_state)
+    updated_state = _apply_game_flag_updates(result, updated_state)
+    return updated_state, _extract_action_suggestions(result)
 
 
 def _format_check_results(game_events: list[GameEvent]) -> str:
@@ -1619,18 +1639,9 @@ End with 2-3 clear choices for the player.
 
     narration = await _dm_narrate(situation=user_prompt)
 
-    # Detect and update quests
+    # One turn-updates prediction (quests, mood, flags, suggestions)
     game_state = json.loads(save.game_state)
-    game_state, _info_revealed = _detect_and_update_quests(narration, game_state)
-
-    # Detect and update NPC mood
-    game_state = _detect_and_update_npc_mood(narration, game_state)
-
-    # Detect and update game flags
-    game_state = _detect_and_update_game_flags(narration, game_state)
-
-    # Generate action suggestions
-    action_suggestions = _generate_action_suggestions(narration)
+    game_state, action_suggestions = await _apply_turn_updates(narration, game_state)
 
     # Save to story log
     story_log = json.loads(save.story_log)
@@ -1831,18 +1842,9 @@ End with 2-3 clear choices for the player.
         try:
             save = db.query(GameSave).filter(GameSave.id == game_id).first()
             if save:
-                # Detect and update quests
+                # One turn-updates prediction (quests, mood, flags, suggestions)
                 game_state = json.loads(save.game_state)
-                game_state, _info_revealed = _detect_and_update_quests(narration, game_state)
-
-                # Detect and update NPC mood
-                game_state = _detect_and_update_npc_mood(narration, game_state)
-
-                # Detect and update game flags
-                game_state = _detect_and_update_game_flags(narration, game_state)
-
-                # Generate action suggestions
-                action_suggestions = _generate_action_suggestions(narration)
+                game_state, action_suggestions = await _apply_turn_updates(narration, game_state)
 
                 story_log = json.loads(save.story_log)
                 story_log.append({
@@ -1930,17 +1932,8 @@ Boss: {_boss_for_dm(game_state)}
             situation=user_prompt + "\n\n" + check_results
         )
 
-    # Detect and update quests
-    game_state, _info_revealed = _detect_and_update_quests(narration, game_state)
-
-    # Detect and update NPC mood
-    game_state = _detect_and_update_npc_mood(narration, game_state)
-
-    # Detect and update game flags
-    game_state = _detect_and_update_game_flags(narration, game_state)
-
-    # Generate action suggestions
-    action_suggestions = _generate_action_suggestions(narration)
+    # One turn-updates prediction (quests, mood, flags, suggestions)
+    game_state, action_suggestions = await _apply_turn_updates(narration, game_state)
 
     # Log the exchange
     story_log.append({"role": "player", "content": action.action, "timestamp": utcnow().isoformat()})
@@ -2112,17 +2105,8 @@ Boss: {_boss_for_dm(game_state)}
 
         # Complete model work before opening the write transaction.
         game_state = gs
-        # Detect and update quests
-        game_state, _info_revealed = _detect_and_update_quests(narration, game_state)
-
-        # Detect and update NPC mood
-        game_state = _detect_and_update_npc_mood(narration, game_state)
-
-        # Detect and update game flags
-        game_state = _detect_and_update_game_flags(narration, game_state)
-
-        # Generate action suggestions
-        action_suggestions = _generate_action_suggestions(narration)
+        # One turn-updates prediction (quests, mood, flags, suggestions)
+        game_state, action_suggestions = await _apply_turn_updates(narration, game_state)
 
         now = utcnow().isoformat()
         log = story_log + [

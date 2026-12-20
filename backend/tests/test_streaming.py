@@ -80,11 +80,7 @@ def mock_action_stream_llm():
          patch("app.api.game._plan_game_actions", new=AsyncMock(
              return_value=[]
          )), \
-         patch("app.api.game._resolve_skill_check", return_value={}), \
-         patch("app.api.game._detect_and_update_quests", side_effect=lambda n, gs: (gs, [])), \
-         patch("app.api.game._detect_and_update_npc_mood", side_effect=lambda n, gs: gs), \
-         patch("app.api.game._detect_and_update_game_flags", side_effect=lambda n, gs: gs), \
-         patch("app.api.game._generate_action_suggestions", return_value=[]):
+         patch("app.api.game._resolve_skill_check", return_value={}):
         yield
 
 
@@ -226,14 +222,7 @@ class TestPlayerActionStream:
         actionable = AsyncMock(return_value=("discarded", []))
         with patch("app.api.game.stream_narration_dspy", new=capturing_stream), \
              patch("app.api.game._plan_game_actions", new=planner), \
-             patch("app.api.game._dm_actionable_narrate", new=actionable), \
-             patch("app.api.game._detect_and_update_quests",
-                   side_effect=lambda n, gs: (gs, [])), \
-             patch("app.api.game._detect_and_update_npc_mood",
-                   side_effect=lambda n, gs: gs), \
-             patch("app.api.game._detect_and_update_game_flags",
-                   side_effect=lambda n, gs: gs), \
-             patch("app.api.game._generate_action_suggestions", return_value=[]):
+             patch("app.api.game._dm_actionable_narrate", new=actionable):
             response = client.post(
                 f"/api/game/{save.id}/action/stream",
                 json={"action": "I listen at the door."},

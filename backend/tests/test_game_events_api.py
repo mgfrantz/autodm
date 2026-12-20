@@ -81,11 +81,7 @@ def mock_action_llm(narration="The door creaks.", game_actions=None):
     with patch("app.api.game._dm_actionable_narrate", new=AsyncMock(
         return_value=(narration, game_actions or [])
     )), \
-    patch("app.api.game._resolve_skill_check", return_value={}), \
-    patch("app.api.game._detect_and_update_quests", side_effect=lambda n, gs: (gs, [])), \
-    patch("app.api.game._detect_and_update_npc_mood", side_effect=lambda n, gs: gs), \
-    patch("app.api.game._detect_and_update_game_flags", side_effect=lambda n, gs: gs), \
-    patch("app.api.game._generate_action_suggestions", return_value=["Look around"]):
+    patch("app.api.game._resolve_skill_check", return_value={}):
         yield
 
 
@@ -96,11 +92,7 @@ def mock_stream_llm(narration="The tower glows brightly.", game_actions=None):
     patch("app.api.game._plan_game_actions", new=AsyncMock(
         return_value=game_actions or []
     )), \
-    patch("app.api.game._resolve_skill_check", return_value={}), \
-    patch("app.api.game._detect_and_update_quests", side_effect=lambda n, gs: (gs, [])), \
-    patch("app.api.game._detect_and_update_npc_mood", side_effect=lambda n, gs: gs), \
-    patch("app.api.game._detect_and_update_game_flags", side_effect=lambda n, gs: gs), \
-    patch("app.api.game._generate_action_suggestions", return_value=[]):
+    patch("app.api.game._resolve_skill_check", return_value={}):
         yield
 
 
@@ -235,11 +227,7 @@ class TestStreamingActionEvents:
         with patch("app.api.game.stream_narration_dspy", new=_fake_stream), \
              patch("app.api.game._plan_game_actions",
                    new=AsyncMock(side_effect=RuntimeError("LLM down"))), \
-             patch("app.api.game._resolve_skill_check", return_value={}), \
-             patch("app.api.game._detect_and_update_quests", side_effect=lambda n, gs: (gs, [])), \
-             patch("app.api.game._detect_and_update_npc_mood", side_effect=lambda n, gs: gs), \
-             patch("app.api.game._detect_and_update_game_flags", side_effect=lambda n, gs: gs), \
-             patch("app.api.game._generate_action_suggestions", return_value=[]):
+             patch("app.api.game._resolve_skill_check", return_value={}):
             response = client.post(
                 f"/api/game/{save.id}/action/stream",
                 json={"action": "I look."},

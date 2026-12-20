@@ -34,6 +34,16 @@ A browser-based single-player DnD game where an LLM acts as the Dungeon Master. 
 - Context management: maintains session history + world state + character state
 - Prompt engineering for DM persona, tone, and rule adherence
 
+### Streamed player turns
+
+A normal streamed turn uses three model calls, down from six. Provider retries and periodic story summaries can add calls.
+
+1. The DSPy planner proposes structured actions. The game engine resolves them against a snapshot of the save and character.
+2. The narrator streams prose using the engine's dice results and other events. A requested player check stays pending.
+3. A single DSPy prediction extracts quest changes, NPC reactions, flags and suggested actions. The server applies those changes before saving.
+
+The server holds no database session during model calls on this path. It checks the save timestamp when writing and checks character values when persisting mechanical changes. A conflict or empty narration produces an SSE error. The server sends game events and `done` only after commit. Timing logs record planning, first chunk, post-narration work and total elapsed time without the player's text.
+
 ## Game Flow
 
 ```

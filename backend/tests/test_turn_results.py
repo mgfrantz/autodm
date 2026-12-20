@@ -49,3 +49,17 @@ def test_planner_and_narrator_receive_distinct_context(client, db_session, chara
     assert "Iron key" in prompts["narrate"]
     db_session.refresh(character)
     assert "Iron key" in character.inventory
+
+
+def test_malformed_quest_data_cannot_close_an_unrelated_quest():
+    from types import SimpleNamespace
+    from app.api.game import _apply_quest_updates
+
+    prediction = SimpleNamespace(
+        quests_offered=[{"title": "Find the key"}, {"title": 42}],
+        quests_completed=[""],
+        quests_failed=["  "],
+    )
+    state, _ = _apply_quest_updates(prediction, {})
+    quests = state["quest_log"]["quests"]
+    assert [(q["title"], q["status"]) for q in quests] == [("Find the key", "active")]
