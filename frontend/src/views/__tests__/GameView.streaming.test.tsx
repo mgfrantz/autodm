@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
-import type { GameEvent } from '../../types'
+import type { GameEvent, TurnUpdates } from '../../types'
 
 const state = {
   game_id: 1,
@@ -17,6 +17,7 @@ const state = {
 
 vi.mock('../../stores/api', () => ({
   getGameState: vi.fn(),
+  fetchTurnUpdates: vi.fn(),
   streamStartAdventure: vi.fn(),
   streamPlayerAction: vi.fn(),
   getCombatState: vi.fn(),
@@ -39,7 +40,7 @@ vi.mock('../../stores/api', () => ({
 }))
 import GameView from '../GameView'
 import { useGameStore } from '../../stores/gameStore'
-import { getGameState, getCombatState, streamPlayerAction } from '../../stores/api'
+import { fetchTurnUpdates, getGameState, getCombatState, streamPlayerAction } from '../../stores/api'
 
 const diceEvent: GameEvent = {
   type: 'dice_roll',
@@ -145,4 +146,29 @@ describe('GameView streamed turns', () => {
     await screen.findByText('Saved response')
     expect(useGameStore.getState().story).toHaveLength(3)
   })
+})
+
+it('unlocks actions and applies HP before suggestions are ready', async () => {
+  let finish!: (updates: TurnUpdates) => void
+  vi.mocked(fetchTurnUpdates).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+  vi.mocked(streamPlayerAction).mockImplementation(async (gid, action, chunk, done) => {
+    chunk('A trap springs.')
+    await done(false, [], undefined, [], {
+      id: 'spring', game_id: gid, current_act: 1, character: { hp: 7 },
+      game_state: state.game_state, combat: { in_combat: false },
+      entries: [
+        { role: 'player', content: action, timestamp: 'now' },
+        { role: 'dm', content: 'A trap springs.', timestamp: 'now' },
+      ],
+    })
+  })
+  renderView()
+  await submitAction()
+  await waitFor(() => expect(useGameStore.getState().loading).toBe(false))
+  expect(useGameStore.getState().gameState?.character.hp).toBe(7)
+  expect(useGameStore.getState().story).toHaveLength(3)
+  expect(getCombatState).toHaveBeenCalledTimes(1)
+  finish({ turn_id: 'spring', current_act: 2, updates: {}, action_suggestions: ['Disarm trap'] })
+  await screen.findByText(/Disarm trap/)
+  expect(useGameStore.getState().gameState?.current_act).toBe(2)
 })
