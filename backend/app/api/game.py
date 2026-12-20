@@ -30,7 +30,7 @@ from app.llm.dspy_modules import (
 )
 from app.prompts.dm_prompts import ENCOUNTER_PROMPT
 from app.engine.dice import roll_d20, ability_modifier, proficiency_bonus, roll_dice
-from app.engine.game_events import GameEvent
+from app.engine.game_events import GameEvent, GameEventType
 from app.engine.dm_functions import (
     dm_roll_d20,
     dm_roll_dice,
@@ -1417,29 +1417,15 @@ def _format_check_results(game_events: list[GameEvent]) -> str:
     """
     parts: list[str] = []
     for event in game_events:
-        etype = getattr(event, "event_type", "") or ""
-        data = getattr(event, "data", {}) or {}
-        if etype == "dice_roll":
-            label = data.get("label", "Check")
-            roll = data.get("roll", "?")
-            modifier = data.get("modifier", 0)
-            total = data.get("total", "?")
-            dc = data.get("dc")
-            success = data.get("success")
-            mod_str = f"+{modifier}" if modifier and modifier > 0 else (str(modifier) if modifier else "")
-            dc_str = f" vs DC {dc}" if dc else ""
-            result_str = ""
-            if success is True:
-                result_str = " → SUCCESS"
-            elif success is False:
-                result_str = " → FAILURE"
-            parts.append(
-                f"  {label}: d20{mod_str} = {total}{dc_str}{result_str}"
-            )
-        elif etype == "check_prompt":
-            # check_prompt events are for the player to roll — skip since
-            # the backend already resolved them via dice_roll.
-            pass
+        if event.type != GameEventType.DICE_ROLL:
+            continue
+        data = event.data
+        line = f"  {event.label}: {data['total']}"
+        if data.get("dc") is not None:
+            line += f" vs DC {data['dc']}"
+        if data.get("success") is not None:
+            line += " → SUCCESS" if data["success"] else " → FAILURE"
+        parts.append(line)
     if not parts:
         return ""
     return "CHECK_RESULTS (already rolled — narrate the outcome accordingly):\n" + "\n".join(parts)
