@@ -1,3 +1,4 @@
+import { InlineIcon } from '../Icon'
 /**
  * Wizard step 3 — Abilities: six sliders under the standard-array budget.
  *
@@ -41,7 +42,7 @@ export default function AbilitiesStep({
           onClick={onRecommend}
           className="text-xs px-3 py-1.5 rounded-lg bg-arcane-700 text-arcane-100 hover:bg-arcane-600 transition-colors"
         >
-          🎯 Recommend for {form.char_class}
+          <InlineIcon name="target" /> Recommend for {form.char_class}
         </button>
       </div>
 

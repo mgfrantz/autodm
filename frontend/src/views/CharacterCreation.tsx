@@ -1,3 +1,4 @@
+import { InlineIcon } from '../components/Icon'
 /**
  * Character creation wizard (AutoDM UI phase 4).
  *
@@ -408,7 +409,7 @@ export default function CharacterCreation() {
               </button>
             ) : (
               <button type="button" onClick={goCreate} disabled={loading} className="btn-primary">
-                {loading ? 'Creating…' : 'Create Hero ⚔️'}
+                {loading ? 'Creating…' : <>Create Hero <InlineIcon name="sword" /></>}
               </button>
             )}
           </div>

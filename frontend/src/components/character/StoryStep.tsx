@@ -1,3 +1,4 @@
+import { InlineIcon } from '../Icon'
 /**
  * Wizard step 4 — Story & Review: backstory, editable traits, ideals/bonds/
  * flaws, DSPy flavour generation, and a read-back review of every choice.
@@ -57,7 +58,7 @@ export default function StoryStep({
           onClick={onGenerate}
           disabled={generating}
         >
-          {generating ? 'Generating…' : '✨ Generate Character'}
+          {generating ? 'Generating…' : <><InlineIcon name="sparkles" /> Generate Character</>}
         </button>
         <p className="text-parchment-500 text-xs mt-2">
           Summons a name, backstory, and personality from the Dungeon Master&apos;s well. Everything stays editable.

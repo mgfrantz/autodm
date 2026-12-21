@@ -1,3 +1,4 @@
+import { InlineIcon } from '../components/Icon'
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
@@ -596,7 +597,7 @@ export default function WorldGeneration() {
               {working?.kind === 'generate' ? (
                 <span className="flex items-center justify-center gap-2">
                   <span aria-hidden="true" className="inline-block animate-spin">
-                    🎲
+                    <InlineIcon name="d20" />
                   </span>
                   The DM is weaving your world…
                 </span>

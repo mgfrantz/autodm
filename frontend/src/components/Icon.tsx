@@ -366,3 +366,8 @@ export function Icon({
 }
 
 export default Icon
+
+/** Decorative glyph aligned with adjacent control text. */
+export function InlineIcon({ name }: { name: IconName }) {
+  return <Icon name={name} size={16} className="inline-block align-text-bottom" />
+}

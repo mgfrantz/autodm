@@ -1,3 +1,4 @@
+import Icon, { InlineIcon, type IconName } from '../components/Icon'
 import { useState, useEffect, useRef, useCallback, lazy, Suspense, type ReactNode } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { getGameState, streamStartAdventure, streamPlayerAction, getCombatState, makeAttack, nextTurn, getWorldMap, travelToRegion, createSaveSlot, listSaveSlots, loadSaveSlot, deleteSaveSlot, getRestInfo, shortRest, longRest, getEquipmentCombatStats, getCharacterFeats, getTTSStatus, narrateLatest, cachedAudioUrl, getGameImages } from '../stores/api'
@@ -78,7 +79,7 @@ function SidebarGroup({ label, children }: { label: string; children: ReactNode 
 function SidebarButton({
   icon, label, onClick, title, badge, disabled, ring,
 }: {
-  icon: string
+  icon: IconName
   label: string
   onClick: () => void
   title: string
@@ -98,7 +99,7 @@ function SidebarButton({
         }
         ${ring ? 'ring-1 ring-arcane-400/70' : ''}`}
     >
-      <span className="text-base shrink-0">{icon}</span>
+      <Icon name={icon} size={18} className="shrink-0 text-gold-400" />
       <span className="flex-1 text-left truncate">{label}</span>
       {badge && (
         <span className="text-xs font-fantasy bg-gold-600 text-parchment-900 rounded-full px-1.5 py-0.5 min-w-[1.25rem] text-center">
@@ -697,54 +698,54 @@ export default function GameView() {
             <div className="p-3 space-y-5">
               {/* Character */}
               <SidebarGroup label="Character">
-                <SidebarButton icon="📜" label="Skills" onClick={() => { setShowSkills(true); setSidebarOpen(false) }} title="View skills & roll checks" />
-                <SidebarButton icon="🛡️" label="Saves" onClick={() => { setShowSavingThrows(true); setSidebarOpen(false) }} title="Saving throws" />
-                <SidebarButton icon="🏆" label="Feats" onClick={() => { setShowFeats(true); setSidebarOpen(false) }} title="Feats & ASI" badge={featStatus?.asi_available ? `${featStatus.asi_available}` : undefined} />
-                <SidebarButton icon="⚔️" label="Subclass" onClick={() => { setShowSubclass(true); setSidebarOpen(false) }} title="Archetype" />
-                <SidebarButton icon="🎭" label="Origin" onClick={() => { setShowBackground(true); setSidebarOpen(false) }} title="Background" />
-                <SidebarButton icon="⚖️" label="Alignment" onClick={() => { setShowAlignment(true); setSidebarOpen(false) }} title="Alignment" />
-                <SidebarButton icon="🗣️" label="Tongues" onClick={() => { setShowLanguages(true); setSidebarOpen(false) }} title="Languages" />
+                <SidebarButton icon="scroll" label="Skills" onClick={() => { setShowSkills(true); setSidebarOpen(false) }} title="View skills & roll checks" />
+                <SidebarButton icon="shield" label="Saves" onClick={() => { setShowSavingThrows(true); setSidebarOpen(false) }} title="Saving throws" />
+                <SidebarButton icon="star" label="Feats" onClick={() => { setShowFeats(true); setSidebarOpen(false) }} title="Feats & ASI" badge={featStatus?.asi_available ? `${featStatus.asi_available}` : undefined} />
+                <SidebarButton icon="sword" label="Subclass" onClick={() => { setShowSubclass(true); setSidebarOpen(false) }} title="Archetype" />
+                <SidebarButton icon="user" label="Origin" onClick={() => { setShowBackground(true); setSidebarOpen(false) }} title="Background" />
+                <SidebarButton icon="compass" label="Alignment" onClick={() => { setShowAlignment(true); setSidebarOpen(false) }} title="Alignment" />
+                <SidebarButton icon="chat" label="Tongues" onClick={() => { setShowLanguages(true); setSidebarOpen(false) }} title="Languages" />
               </SidebarGroup>
 
               {/* Magic & Gear */}
               <SidebarGroup label="Magic & Gear">
-                <SidebarButton icon="🔮" label="Spells" onClick={() => { setShowSpells(true); setSidebarOpen(false) }} title="Spellbook" />
-                <SidebarButton icon="🎒" label="Inventory" onClick={() => { setShowInventory(true); setSidebarOpen(false) }} title="Inventory" />
-                <SidebarButton icon="🛍️" label="Shop" onClick={() => { setShowShop(true); setSidebarOpen(false) }} title="Shop" disabled={inCombat} />
+                <SidebarButton icon="wand" label="Spells" onClick={() => { setShowSpells(true); setSidebarOpen(false) }} title="Spellbook" />
+                <SidebarButton icon="backpack" label="Inventory" onClick={() => { setShowInventory(true); setSidebarOpen(false) }} title="Inventory" />
+                <SidebarButton icon="coin" label="Shop" onClick={() => { setShowShop(true); setSidebarOpen(false) }} title="Shop" disabled={inCombat} />
               </SidebarGroup>
 
               {/* Adventure */}
               <SidebarGroup label="Adventure">
-                <SidebarButton icon="🗺️" label="Map" onClick={() => { handleOpenMap(); setSidebarOpen(false) }} title="World map" disabled={inCombat} />
-                <SidebarButton icon="📜" label="Quests" onClick={() => { setShowQuests(true); setSidebarOpen(false) }} title="Quest log" />
-                <SidebarButton icon="💤" label="Rest" onClick={() => { handleOpenRest(); setSidebarOpen(false) }} title="Rest" disabled={inCombat} />
-                <SidebarButton icon="🪤" label="Traps" onClick={() => { setShowTraps(true); setSidebarOpen(false) }} title="Traps & hazards" />
+                <SidebarButton icon="map" label="Map" onClick={() => { handleOpenMap(); setSidebarOpen(false) }} title="World map" disabled={inCombat} />
+                <SidebarButton icon="book" label="Quests" onClick={() => { setShowQuests(true); setSidebarOpen(false) }} title="Quest log" />
+                <SidebarButton icon="campfire" label="Rest" onClick={() => { handleOpenRest(); setSidebarOpen(false) }} title="Rest" disabled={inCombat} />
+                <SidebarButton icon="alert" label="Traps" onClick={() => { setShowTraps(true); setSidebarOpen(false) }} title="Traps & hazards" />
               </SidebarGroup>
 
               {/* World */}
               <SidebarGroup label="World">
-                <SidebarButton icon="🌤️" label="Scene" onClick={() => { setShowEnvironment(true); setSidebarOpen(false) }} title="Weather, lighting, terrain" />
-                <SidebarButton icon="🥵" label="Exhaustion" onClick={() => { setShowExhaustion(true); setSidebarOpen(false) }} title="Exhaustion" badge={(gameState.game_state?.exhaustion ?? 0) > 0 ? `${gameState.game_state.exhaustion}` : undefined} />
-                <SidebarButton icon="🍖" label="Survival" onClick={() => { setShowSurvival(true); setSidebarOpen(false) }} title="Food & water" />
-                <SidebarButton icon="🐎" label="Mounts" onClick={() => { setShowMounts(true); setSidebarOpen(false) }} title="Mounts & vehicles" />
+                <SidebarButton icon="sun" label="Scene" onClick={() => { setShowEnvironment(true); setSidebarOpen(false) }} title="Weather, lighting, terrain" />
+                <SidebarButton icon="drop" label="Exhaustion" onClick={() => { setShowExhaustion(true); setSidebarOpen(false) }} title="Exhaustion" badge={(gameState.game_state?.exhaustion ?? 0) > 0 ? `${gameState.game_state.exhaustion}` : undefined} />
+                <SidebarButton icon="leaf" label="Survival" onClick={() => { setShowSurvival(true); setSidebarOpen(false) }} title="Food & water" />
+                <SidebarButton icon="tent" label="Mounts" onClick={() => { setShowMounts(true); setSidebarOpen(false) }} title="Mounts & vehicles" />
               </SidebarGroup>
 
               {/* Social */}
               <SidebarGroup label="Social">
-                <SidebarButton icon="💬" label="Social" onClick={() => { setShowSocial(true); setSidebarOpen(false) }} title="Social interaction" />
-                <SidebarButton icon="⏳" label="Downtime" onClick={() => { setShowDowntime(true); setSidebarOpen(false) }} title="Downtime" />
+                <SidebarButton icon="users" label="Social" onClick={() => { setShowSocial(true); setSidebarOpen(false) }} title="Social interaction" />
+                <SidebarButton icon="clock" label="Downtime" onClick={() => { setShowDowntime(true); setSidebarOpen(false) }} title="Downtime" />
               </SidebarGroup>
 
               {/* Media & Meta */}
               <SidebarGroup label="Media">
-                <SidebarButton icon="🖼️" label="Images" onClick={() => { setShowImages(true); setSidebarOpen(false) }} title="Scene images" />
-                <SidebarButton icon="🔊" label="Voice" onClick={() => { setShowVoice(true); setSidebarOpen(false) }} title="TTS narration" ring={autoNarrate && ttsConfigured} />
-                <SidebarButton icon="🐉" label="Legendary" onClick={() => { setShowLegendary(true); setSidebarOpen(false) }} title="Legendary actions" />
+                <SidebarButton icon="eye" label="Images" onClick={() => { setShowImages(true); setSidebarOpen(false) }} title="Scene images" />
+                <SidebarButton icon="chat" label="Voice" onClick={() => { setShowVoice(true); setSidebarOpen(false) }} title="TTS narration" ring={autoNarrate && ttsConfigured} />
+                <SidebarButton icon="skull" label="Legendary" onClick={() => { setShowLegendary(true); setSidebarOpen(false) }} title="Legendary actions" />
               </SidebarGroup>
 
               {/* System */}
               <SidebarGroup label="System">
-                <SidebarButton icon="💾" label="Save / Load" onClick={() => { handleOpenSaves(); setSidebarOpen(false) }} title="Save slots" />
+                <SidebarButton icon="lock" label="Save / Load" onClick={() => { handleOpenSaves(); setSidebarOpen(false) }} title="Save slots" />
               </SidebarGroup>
             </div>
           </aside>
@@ -767,7 +768,7 @@ export default function GameView() {
             title="Open character sheet & tools"
             aria-expanded={sidebarOpen}
           >
-            📋 Sheets
+            <InlineIcon name="book" /> Sheets
           </button>
         </header>
 
@@ -789,7 +790,7 @@ export default function GameView() {
             </span>
           </div>
           <div className="flex items-center gap-1 min-w-0 max-w-[12rem] sm:max-w-xs bg-parchment-800/80 border border-parchment-700 rounded-full px-2.5 py-1 text-parchment-300" title={gameState.game_state?.location || 'Unknown'}>
-            <span className="shrink-0" aria-hidden="true">📍</span>
+            <span className="shrink-0" aria-hidden="true"><InlineIcon name="map" /></span>
             <span className="truncate">{gameState.game_state?.location || 'Unknown'}</span>
           </div>
           <button
@@ -797,7 +798,7 @@ export default function GameView() {
             className="flex items-center gap-1 bg-parchment-800/80 hover:bg-parchment-700/80 border border-parchment-700 rounded-full px-2.5 py-1 text-parchment-300 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-arcane-400"
             title="Open the quest log"
           >
-            <span aria-hidden="true">📜</span>
+            <span aria-hidden="true"><InlineIcon name="scroll" /></span>
             {(gameState.game_state?.active_quests?.length ?? 0) > 0
               ? `${gameState.game_state.active_quests.length} quest${gameState.game_state.active_quests.length === 1 ? '' : 's'}`
               : 'Quests'}
@@ -863,7 +864,9 @@ export default function GameView() {
                 }`}
               >
                 <div className="text-xs text-parchment-500 mb-1 font-semibold uppercase tracking-wide">
-                  {entry.role === 'dm' ? '🗡️ Dungeon Master' : entry.role === 'system' ? '⚙️ System' : '🧑 Player'}
+                  {entry.role === 'dm' ? <><InlineIcon name="sword" /> Dungeon Master</>
+                    : entry.role === 'system' ? <><InlineIcon name="info" /> System</>
+                    : <><InlineIcon name="user" /> Player</>}
                 </div>
                 <div
                   className={`whitespace-pre-wrap break-words text-parchment-100 ${
@@ -882,7 +885,7 @@ export default function GameView() {
             {streamingText && (
               <div className="rounded-lg p-3 sm:p-4 bg-parchment-900/60 border-l-4 border-arcane-500">
                 <div className="text-xs text-parchment-500 mb-1 font-semibold uppercase tracking-wide">
-                  🗡️ Dungeon Master
+                  <InlineIcon name="sword" /> Dungeon Master
                   <span className="ml-2 text-arcane-400 animate-pulse">typing...</span>
                 </div>
                 <div className="text-parchment-100 text-[15px] sm:text-base lg:text-[17px] leading-7 lg:leading-8 whitespace-pre-wrap break-words">
@@ -893,7 +896,7 @@ export default function GameView() {
             )}
             {loading && !streamingText && (
               <div className="text-parchment-400 animate-pulse text-center py-4">
-                🎲 The DM considers your actions...
+                <InlineIcon name="d20" /> The DM considers your actions...
               </div>
             )}
             {story.length === 0 && !streamingText && !loading && (
@@ -981,7 +984,7 @@ export default function GameView() {
                       className="text-xs bg-arcane-700 hover:bg-arcane-600 text-arcane-100 px-3 py-1 rounded-full transition-all duration-200 hover:-translate-y-0.5 active:scale-95 border border-arcane-500/50 max-w-full truncate"
                       title={`AI-suggested action: ${suggestion}`}
                     >
-                      ✨ {suggestion}
+                      <InlineIcon name="sparkles" /> {suggestion}
                     </button>
                   ))}
                 </>
@@ -1009,7 +1012,7 @@ export default function GameView() {
           >
             <div className="flex items-center justify-between gap-2 mb-2">
               <h2 className="font-fantasy text-sm sm:text-base text-parchment-100 min-w-0 truncate">
-                ⚔️ Combat
+                <InlineIcon name="sword" /> Combat
               </h2>
               <span className="text-xs text-parchment-400 shrink-0">
                 Round {combatState?.round ?? combatState?.encounter?.round_number ?? 1}
@@ -1054,7 +1057,7 @@ export default function GameView() {
                   onClick={() => setShowActions(true)}
                   title="Grapple, Shove, Dodge, Dash, Disengage, Help, and more"
                 >
-                  🎯 Actions
+                  <InlineIcon name="target" /> Actions
                 </button>
               )}
             </div>
@@ -1153,7 +1156,7 @@ export default function GameView() {
           {/* Location & quests (compact) */}
           <div className="flex flex-wrap items-center gap-1.5 text-sm">
             <span className="inline-flex items-center gap-1 min-w-0 max-w-full bg-parchment-900/40 border border-parchment-800/60 rounded-md px-2 py-1 text-parchment-300" title={gameState.game_state?.location || 'Unknown'}>
-              <span aria-hidden="true">📍</span>
+              <span aria-hidden="true"><InlineIcon name="map" /></span>
               <span className="truncate">{gameState.game_state?.location || 'Unknown'}</span>
             </span>
             <button
@@ -1161,7 +1164,7 @@ export default function GameView() {
               className="inline-flex items-center gap-1 bg-parchment-900/40 hover:bg-parchment-900/70 border border-parchment-800/60 rounded-md px-2 py-1 text-xs text-parchment-300 transition-colors"
               title="Open the quest log"
             >
-              <span aria-hidden="true">📜</span>
+              <span aria-hidden="true"><InlineIcon name="scroll" /></span>
               {gameState.game_state?.active_quests?.length ?? 0} active
             </button>
           </div>
@@ -1471,7 +1474,7 @@ export default function GameView() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4">
-              <h2 className="font-fantasy text-2xl text-parchment-200">📜 Skills</h2>
+              <h2 className="font-fantasy text-2xl text-parchment-200"><InlineIcon name="scroll" /> Skills</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
                 aria-label="Close"
@@ -2163,7 +2166,7 @@ export default function GameView() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4">
-              <h2 className="font-fantasy text-2xl text-parchment-200">📜 Quest Log</h2>
+              <h2 className="font-fantasy text-2xl text-parchment-200"><InlineIcon name="scroll" /> Quest Log</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
                 aria-label="Close"

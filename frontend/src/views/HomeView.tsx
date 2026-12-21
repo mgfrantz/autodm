@@ -1,3 +1,4 @@
+import { InlineIcon } from '../components/Icon'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { listCharacters, listGames } from '../stores/api'
@@ -218,7 +219,7 @@ export default function HomeView() {
           to="/character/new"
           className="btn-primary inline-flex w-full items-center justify-center sm:w-auto"
         >
-          Begin a New Adventure
+          <InlineIcon name="compass" /> Begin a New Adventure
         </Link>
         <p className="mt-3 text-sm text-parchment-400">
           Create your hero, and AutoDM will generate a world shaped around them.
@@ -285,7 +286,7 @@ export default function HomeView() {
                   onClick={() => navigate('/world/new', { state: { characterId: character.id } })}
                   className="btn-secondary mt-auto w-full py-1.5 text-sm sm:w-auto"
                 >
-                  Launch New World
+                  <InlineIcon name="map" /> Launch New World
                 </button>
               </div>
             ))}
