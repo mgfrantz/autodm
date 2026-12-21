@@ -515,8 +515,7 @@ def execute_buy(
     # --- complete the purchase --------------------------------------------- #
     for _ in range(quantity):
         # Fresh copy (new id) so non-stackable gear doesn't alias the stock item.
-        bought = Item.from_dict(item.to_dict())
-        object.__setattr__(bought, "id", "")  # force a new UUID
+        bought = Item.from_dict({**item.to_dict(), "id": ""})
         inventory.add_item(bought)
 
     entry.quantity -= quantity

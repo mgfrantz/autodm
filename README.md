@@ -90,6 +90,19 @@ The DM doesn't just narrate — it calls real game engine functions. Results flo
 
 ## Quick Start
 
+On Linux or macOS with Make, uv and Node installed, run these commands from the repository root.
+
+```sh
+make setup  # once, and after dependencies change
+make run    # Ctrl-C stops both servers
+```
+
+Open http://localhost:5173 or the address printed by Vite. For AI narration,
+configure the root `.env` as described below. Run `make help` for shortcuts,
+`make verify` for [combat rule checks](docs/verification.md), or `make test`
+for the full backend suite. Local MLX speech tests require Apple hardware
+and the macOS dependencies.
+
 ### Prerequisites
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/) — the Python package manager (install via the [official installer](https://docs.astral.sh/uv/getting-started/installation/) or `pipx install uv`)
@@ -141,12 +154,9 @@ npm run dev
 
 Then open your browser to `http://localhost:5173` (dev) or `http://localhost:8000/static/` (production).
 
-> **Backend port:** The Vite dev server proxies `/api` to `http://localhost:8000`
-> by default (matching `.env.example`'s `PORT`). If your backend runs on a different
-> port (the project-root `.env` `PORT`), start the frontend with that origin, e.g.
-> `API_URL=http://localhost:8001 npm run dev` (run from `frontend/`), then reload
-> http://localhost:5173. Restart `npm run dev` after changing `API_URL` — proxy
-> config is not hot-reloaded.
+Vite proxies `/api` to the backend using the root `.env` setting `PORT`
+(default 8000). To override the destination, run
+`API_URL=http://localhost:8001 make frontend`. Restart Vite after changes.
 
 ### Play Without an LLM Key
 

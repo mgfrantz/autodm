@@ -1,5 +1,7 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
+
+const port = loadEnv("development", "..", "PORT").PORT || "8000"
 
 export default defineConfig({
   plugins: [react()],
@@ -7,9 +9,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        // Backend API origin. Default :8001 (the app server); :8000 is reserved
-        // for a local vLLM endpoint. Override with API_URL=http://localhost:<port>.
-        target: process.env.API_URL || 'http://localhost:8001',
+        target: process.env.API_URL || `http://127.0.0.1:${port}`,
         changeOrigin: true,
       },
     },

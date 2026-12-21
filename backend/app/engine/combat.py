@@ -205,17 +205,17 @@ class Combatant:
         self.movement_used = 0
 
     def take_damage(self, amount: int) -> int:
-        """Apply damage (min 0). Returns the new current HP."""
-        self.current_hp = max(0, self.current_hp - amount)
+        """Apply damage (negative amounts count as zero). Returns the new current HP."""
+        self.current_hp = max(0, self.current_hp - max(0, amount))
         return self.current_hp
 
     def heal(self, amount: int) -> int:
-        """Restore HP (capped at the effective maximum). Returns the new HP.
+        """Restore HP (negative amounts count as zero). Returns the new HP.
 
         The cap respects exhaustion's max-HP halving (level 4+), so healing a
         deeply exhausted combatant cannot push them past their reduced ceiling.
         """
-        self.current_hp = min(self.effective_max_hp, self.current_hp + amount)
+        self.current_hp = min(self.effective_max_hp, self.current_hp + max(0, amount))
         return self.current_hp
 
     def apply_damage_modifiers(

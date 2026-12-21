@@ -18,7 +18,6 @@
     "zustand": "^4.5.0"
   },
   "devDependencies": {
-    "@rollup/rollup-darwin-arm64": "^4.18.0",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^15.0.7",
     "@testing-library/user-event": "^14.6.1",
