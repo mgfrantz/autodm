@@ -22,8 +22,7 @@ export default function PortraitPicker({ selected, onSelect }: PortraitPickerPro
     <fieldset>
       <legend className="text-parchment-300 mb-1 font-semibold">Portrait (optional)</legend>
       <p className="text-parchment-500 text-xs mb-3 leading-relaxed">
-        A decorative keepsake for your campaign record — purely visual, saved with your
-        notes rather than your hero&apos;s mechanics.
+        Preview a portrait during setup. It won&apos;t be saved with your hero.
       </p>
       <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
         {PORTRAIT_OPTIONS.map((p) => {
