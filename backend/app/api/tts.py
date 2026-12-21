@@ -78,21 +78,6 @@ def _persist(save: GameSave, game_state: dict, db: Session) -> None:
     db.commit()
 
 
-def _story_log(save: GameSave) -> list[dict]:
-    try:
-        return json.loads(save.story_log)
-    except (json.JSONDecodeError, TypeError):
-        return []
-
-
-def _latest_dm_narration(story_log: list[dict]) -> str:
-    """Return the most recent DM narration entry, or empty string."""
-    for entry in reversed(story_log):
-        if entry.get("role") in ("dm", "assistant") and entry.get("content"):
-            return entry["content"]
-    return ""
-
-
 def _audio_list(game_state: dict) -> list[dict[str, Any]]:
     """Get (or init) the cached audio list from game_state."""
     audio = game_state.get("audio")
@@ -295,8 +280,7 @@ async def narrate_latest(
 
     text = request.text or ""
     if not text:
-        story_log = _story_log(save)
-        text = _latest_dm_narration(story_log)
+        text = save.latest_narration()
     if not text:
         raise HTTPException(
             status_code=422,
@@ -373,8 +357,7 @@ async def narrate_latest_stream(
 
     text = request.text or ""
     if not text:
-        story_log = _story_log(save)
-        text = _latest_dm_narration(story_log)
+        text = save.latest_narration()
     if not text:
         raise HTTPException(
             status_code=422,

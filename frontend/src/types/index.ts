@@ -54,6 +54,23 @@ export interface StoryEntry {
   timestamp: string;
 }
 
+export interface CommittedTurn {
+  id: string;
+  game_id: number;
+  current_act: number;
+  character: Partial<GameState['character']>;
+  game_state: GameState['game_state'];
+  combat: CombatState;
+  entries: [StoryEntry, StoryEntry];
+}
+
+export interface TurnUpdates {
+  turn_id: string;
+  current_act: number;
+  updates: Partial<GameState['game_state']>;
+  action_suggestions: string[];
+}
+
 export interface GameState {
   game_id: number;
   name: string;
@@ -63,6 +80,9 @@ export interface GameState {
     race: string;
     char_class: string;
     level: number;
+    armor_class?: number;
+    inventory?: string;
+    spells?: string;
     hp: number;
     max_hp: number;
     gold?: number;

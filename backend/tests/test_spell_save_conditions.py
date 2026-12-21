@@ -41,6 +41,7 @@ from app.models.models import Character, World, GameSave
 # Fixtures / helpers
 # --------------------------------------------------------------------------- #
 
+
 def _wizard_spellbook_json() -> str:
     book = Spellbook(
         char_class="wizard", level=5, known_spells=["fire_bolt"],
@@ -136,11 +137,7 @@ def _save_action_llm(game_actions):
         with patch("app.api.game._dm_actionable_narrate", new=AsyncMock(
             return_value=(narration, actions or game_actions)
         )), \
-        patch("app.api.game._resolve_skill_check", return_value={}), \
-        patch("app.api.game._detect_and_update_quests", side_effect=lambda n, gs: (gs, [])), \
-        patch("app.api.game._detect_and_update_npc_mood", side_effect=lambda n, gs: gs), \
-        patch("app.api.game._detect_and_update_game_flags", side_effect=lambda n, gs: gs), \
-        patch("app.api.game._generate_action_suggestions", return_value=["Cast"]):
+        patch("app.api.game._resolve_skill_check", return_value={}):
             yield
     return _ctx
 

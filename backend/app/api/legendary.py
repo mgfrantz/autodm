@@ -70,15 +70,11 @@ def _persist(save: GameSave, game_state: dict, encounter: Encounter, db: Session
 
 
 def _log_to_story(save: GameSave, content: str) -> None:
-    import json
-
-    story_log = json.loads(save.story_log)
-    story_log.append({
+    save.append_story({
         "role": "dm",
         "content": content,
         "timestamp": utcnow().isoformat(),
     })
-    save.story_log = json.dumps(story_log)
 
 
 def _find_combatant(encounter: Encounter, combatant_id: str):

@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { Character, World, GameState, DMResponse, CombatState, CombatResult, WorldMapData, TravelResult, SaveSlotSummary, LoadSaveResult, RestInfo, ShortRestResult, LongRestResult, SkillsResponse, SkillCheckResult, CombatActionInfo, CombatActionResult, CombatActionKey, EquipmentCombatStats, InventoryData, UseItemResult, ShopOverview, ShopMerchant, ShopTransactionResult, ShopRestockResult, BackgroundSummary, BackgroundDetail, CharacterBackground, SetBackgroundResult, AlignmentSummary, AlignmentDetail, AlignmentCompatibility, CharacterAlignment, SetAlignmentResult, SuggestedAlignments, LanguageDetail, LanguagesResponse, CharacterLanguageInfo, LanguageValidationResult, EnvironmentRegistry, EnvironmentResponse, EnvironmentRollResult, EnvironmentModifiersResponse, SpellbookResponse, SpellDetail, CastSpellResult, SpellRegistryResponse, FeatInfo, CharacterFeatsResponse, LearnFeatResult, ExhaustionStatus, ExhaustionModifyResult, SurvivalStatus, SurvivalAdvanceResult, SavingThrowProficienciesResponse, SavingThrowRollResult, Trap, TrapInstance, DetectionResult, DisarmResult, TriggerResult, PassiveDetectResult, TrapDmSummary, SocialNPC, ReactionResult, InfluenceResult, InsightResult, DowntimeActivity, DowntimeResolveResult, SubclassInfo, CharacterSubclassResponse, AvailableSubclassesResponse, ChooseSubclassResult, Mount, MountStatusResponse, MountAcquireResult, MountSimpleResult, MountDamageResult, MountHealResult, MountCombatResult, MountTravelResult, ImageGenerationStatus, ImageGenerationResult, ImageGallery, GeneratedImage, TTSStatus, NarrateResult, TTSListResponse, DeleteAudioResult, VoicesResponse, NPCVoicesResponse, SetNPCVoiceResult, DeleteNPCVoiceResult, TTSAudioChunk, TTSDoneEvent, TTSErrorEvent, LegendaryCreaturePreset, LegendaryCombatantView, EncounterLegendaryResponse, LairStateResponse, UseLegendaryActionResult, FireLairActionResult, AdventureSummary, StartAdventureResult, Quest, QuestStatus, QuestListResponse, UpdateQuestResult, SkillCheckResolution, GameEvent } from '../types';
+import type { CommittedTurn, TurnUpdates, Character, World, GameState, DMResponse, CombatState, CombatResult, WorldMapData, TravelResult, SaveSlotSummary, LoadSaveResult, RestInfo, ShortRestResult, LongRestResult, SkillsResponse, SkillCheckResult, CombatActionInfo, CombatActionResult, CombatActionKey, EquipmentCombatStats, InventoryData, UseItemResult, ShopOverview, ShopMerchant, ShopTransactionResult, ShopRestockResult, BackgroundSummary, BackgroundDetail, CharacterBackground, SetBackgroundResult, AlignmentSummary, AlignmentDetail, AlignmentCompatibility, CharacterAlignment, SetAlignmentResult, SuggestedAlignments, LanguageDetail, LanguagesResponse, CharacterLanguageInfo, LanguageValidationResult, EnvironmentRegistry, EnvironmentResponse, EnvironmentRollResult, EnvironmentModifiersResponse, SpellbookResponse, SpellDetail, CastSpellResult, SpellRegistryResponse, FeatInfo, CharacterFeatsResponse, LearnFeatResult, ExhaustionStatus, ExhaustionModifyResult, SurvivalStatus, SurvivalAdvanceResult, SavingThrowProficienciesResponse, SavingThrowRollResult, Trap, TrapInstance, DetectionResult, DisarmResult, TriggerResult, PassiveDetectResult, TrapDmSummary, SocialNPC, ReactionResult, InfluenceResult, InsightResult, DowntimeActivity, DowntimeResolveResult, SubclassInfo, CharacterSubclassResponse, AvailableSubclassesResponse, ChooseSubclassResult, Mount, MountStatusResponse, MountAcquireResult, MountSimpleResult, MountDamageResult, MountHealResult, MountCombatResult, MountTravelResult, ImageGenerationStatus, ImageGenerationResult, ImageGallery, GeneratedImage, TTSStatus, NarrateResult, TTSListResponse, DeleteAudioResult, VoicesResponse, NPCVoicesResponse, SetNPCVoiceResult, DeleteNPCVoiceResult, TTSAudioChunk, TTSDoneEvent, TTSErrorEvent, LegendaryCreaturePreset, LegendaryCombatantView, EncounterLegendaryResponse, LairStateResponse, UseLegendaryActionResult, FireLairActionResult, AdventureSummary, StartAdventureResult, Quest, QuestStatus, QuestListResponse, UpdateQuestResult, SkillCheckResolution, GameEvent } from '../types';
 
 const API = axios.create({
   baseURL: '/api',
@@ -129,7 +129,13 @@ export const deleteGame = async (gameId: number) => {
 // === Streaming (Server-Sent Events) ===
 
 /** A single SSE event parsed from the streaming endpoints. */
+export async function fetchTurnUpdates(gameId: number, id: string, signal: AbortSignal) {
+  const response = await API.post<TurnUpdates>(`/game/${gameId}/turns/${id}/updates`, {}, { signal });
+  return response.data;
+}
+
 export interface StreamEvent {
+  turn?: CommittedTurn;
   type: 'chunk' | 'done' | 'error' | 'game_event';
   content?: string;
   message?: string;
@@ -142,19 +148,46 @@ export interface StreamEvent {
 }
 
 /**
+ * Parse one blank-line-separated SSE block into a StreamEvent, or null when
+ * the block carries no `data:` lines (comments / keep-alives). Handles
+ * CRLF framing and multi-line `data:` payloads; throws on malformed JSON so
+ * callers fail the turn instead of silently dropping a terminal event.
+ */
+function parseSSEBlock(block: string): StreamEvent | null {
+  const dataLines: string[] = [];
+  for (const line of block.split('\n')) {
+    if (line.startsWith('data:')) {
+      dataLines.push(line.slice('data:'.length).replace(/^ /, ''));
+    }
+  }
+  if (dataLines.length === 0) return null;
+  try {
+    return JSON.parse(dataLines.join('\n')) as StreamEvent;
+  } catch {
+    throw new Error('Malformed SSE event');
+  }
+}
+
+/**
  * Low-level helper: read a POST endpoint that returns an SSE stream and invoke
- * callbacks for each parsed event. Returns the events for callers that need
- * the final `done`/`error` payload.
+ * callbacks for each parsed event. Returns only on a `done` event; throws on
+ * an `error` event, malformed JSON, HTTP failure, abort, or EOF before a
+ * terminal event — so callers commit state only after a completed turn.
+ * The reader is always cancelled (including on terminal events) and async
+ * `onEvent` handlers are awaited, preserving event order.
  */
 async function consumeSSEStream(
   url: string,
   body: Record<string, unknown>,
-  onEvent: (event: StreamEvent) => void,
-): Promise<StreamEvent[]> {
+  onEvent: (event: StreamEvent) => void | Promise<void>,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   });
 
   if (!res.ok || !res.body) {
@@ -163,30 +196,49 @@ async function consumeSSEStream(
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  const events: StreamEvent[] = [];
   let buffer = '';
+  let terminal = false;
 
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  const handleBlock = async (block: string) => {
+    const payload = parseSSEBlock(block);
+    if (!payload) return;
+    if (payload.type === 'error') {
+      throw new Error(payload.message ?? 'Streaming error');
+    }
+    if (payload.type === 'done') {
+      terminal = true;
+    }
+    await onEvent(payload);
+  };
 
-    // SSE events are separated by a blank line.
-    const blocks = buffer.split('\n\n');
-    buffer = blocks.pop() ?? '';
-    for (const block of blocks) {
-      const dataLine = block
-        .split('\n')
-        .find((line) => line.startsWith('data: '));
-      if (!dataLine) continue;
-      const payload = JSON.parse(dataLine.slice('data: '.length)) as StreamEvent;
-      events.push(payload);
-      onEvent(payload);
+  try {
+    // eslint-disable-next-line no-constant-condition
+    while (!terminal) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      // A CRLF pair may span two reads.
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() ?? '';
+      for (const block of blocks) {
+        await handleBlock(block);
+        if (terminal) break;
+      }
+    }
+    if (!terminal) {
+      // Flush any trailing decoder bytes / unterminated final block, then
+      // require a terminal event: EOF alone is a truncated turn.
+      buffer += decoder.decode();
+      if (buffer.trim()) await handleBlock(buffer);
+      if (!terminal) throw new Error('Stream ended before completion');
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      /* reader already closed/errored */
     }
   }
-
-  return events;
 }
 
 /**
@@ -196,24 +248,24 @@ async function consumeSSEStream(
 export async function streamStartAdventure(
   gameId: number,
   onChunk: (text: string) => void,
-  onDone: (actionSuggestions: string[]) => void,
+  onDone: (actionSuggestions: string[]) => void | Promise<void>,
+  signal?: AbortSignal,
 ): Promise<void> {
   await consumeSSEStream(`/api/game/${gameId}/start/stream`, {}, (event) => {
     if (event.type === 'chunk' && event.content !== undefined) {
       onChunk(event.content);
     } else if (event.type === 'done') {
-      onDone(event.action_suggestions ?? []);
-    } else if (event.type === 'error') {
-      throw new Error(event.message ?? 'Streaming error');
+      return onDone(event.action_suggestions ?? []);
     }
-  });
+  }, signal);
 }
 
 /**
  * Stream the DM's response to a player action. Calls onChunk for each text
  * piece, onGameEvent for each game_event SSE event, and onDone (with combat
  * state, action suggestions, and the structured skill-check resolution) once
- * the stream completes.
+ * the stream completes. `onDone` may be async and is awaited before this
+ * resolves.
  */
 export async function streamPlayerAction(
   gameId: number,
@@ -224,28 +276,30 @@ export async function streamPlayerAction(
     actionSuggestions: string[],
     resolution?: SkillCheckResolution,
     gameEvents?: GameEvent[],
-  ) => void,
+    turn?: CommittedTurn,
+  ) => void | Promise<void>,
   onGameEvent?: (event: GameEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   await consumeSSEStream(
     `/api/game/${gameId}/action/stream`,
     { action },
-    (event) => {
+    async (event) => {
       if (event.type === 'chunk' && event.content !== undefined) {
         onChunk(event.content);
       } else if (event.type === 'game_event' && event.event) {
         onGameEvent?.(event.event);
       } else if (event.type === 'done') {
-        onDone(
+        await onDone(
           event.combat_active ?? false,
           event.action_suggestions ?? [],
           event.skill_check_resolution,
           event.game_events,
+          ...(event.turn ? [event.turn] as const : []),
         );
-      } else if (event.type === 'error') {
-        throw new Error(event.message ?? 'Streaming error');
       }
     },
+    signal,
   );
 }
 

@@ -4,8 +4,8 @@ Database models using SQLAlchemy.
 import json
 from app.utils.time_utils import utcnow
 
-from sqlalchemy import Column, DateTime, Integer, String, Text, ForeignKey
-from sqlalchemy.orm import relationship, declarative_base
+from sqlalchemy import Index, insert, or_, Column, DateTime, Integer, String, Text, ForeignKey
+from sqlalchemy.orm import object_session, relationship, declarative_base
 
 Base = declarative_base()
 
@@ -184,6 +184,23 @@ class World(Base):
     world_saves = relationship("GameSave", back_populates="world", cascade="all, delete-orphan")
 
 
+class StoryEntry(Base):
+    """One immutable story event. The compound index supports ordered replay."""
+    __tablename__ = "story_entries"
+    __table_args__ = (Index("ix_story_game_id_entry", "game_id", "id"),)
+
+    id = Column(Integer, primary_key=True)
+    game_id = Column(Integer, ForeignKey("game_saves.id"), nullable=False)
+    role = Column(String(32), nullable=False)
+    content = Column(Text, nullable=False)
+    payload = Column(Text, nullable=False)
+
+    @staticmethod
+    def values(entry):
+        return dict(role=str(entry.get("role") or ""), content=str(entry.get("content") or ""),
+                    payload=json.dumps(entry, ensure_ascii=False))
+
+
 class GameSave(Base):
     """A saved game — links a character to a world with current state."""
     __tablename__ = "game_saves"
@@ -196,7 +213,68 @@ class GameSave(Base):
 
     # Dynamic game state (location, quest progress, story log, etc.)
     game_state = Column(Text, default="{}")  # JSON
-    story_log = Column(Text, default="[]")  # JSON array of narration entries
+    # Keep the old physical column for upgrades from pre-entry databases.
+    legacy_story = Column("story_log", Text, default="[]")
+    _entries = relationship("StoryEntry", cascade="all, delete-orphan", order_by="StoryEntry.id")
+
+    @property
+    def story_log(self):
+        """JSON compatibility for snapshot exports and older callers."""
+        if self.legacy_story and self.legacy_story != "[]":
+            return self.legacy_story
+        return "[" + ",".join(row.payload for row in self._entries) + "]"
+
+    @story_log.setter
+    def story_log(self, value):
+        entries = json.loads(value or "[]")
+        self._entries = [StoryEntry(**StoryEntry.values(entry)) for entry in entries]
+        self.legacy_story = "[]"
+
+    def append_story(self, *entries):
+        """Append without materializing the collection or committing the transaction."""
+        db = object_session(self)
+        if self.id is None or db is None:
+            self._entries.extend(StoryEntry(**StoryEntry.values(e)) for e in entries)
+            return
+        if self.legacy_story and self.legacy_story != "[]":
+            entries = (*json.loads(self.legacy_story), *entries)
+            self.legacy_story = "[]"
+        if entries:
+            db.execute(insert(StoryEntry), [dict(game_id=self.id, **StoryEntry.values(e)) for e in entries])
+            db.expire(self, ["_entries"])
+            self.updated_at = utcnow()
+
+    def story_query(self):
+        return object_session(self).query(StoryEntry).filter_by(game_id=self.id)
+
+    def latest_narration(self):
+        row = (self.story_query().with_entities(StoryEntry.content)
+               .filter(StoryEntry.role.in_(("dm", "assistant")), StoryEntry.content != "")
+               .order_by(StoryEntry.id.desc()).first())
+        return row.content if row else ""
+
+    def story_text(self, end=None, start=0):
+        """Read only prompt fields, excluding mechanics and replay metadata."""
+        if self.legacy_story and self.legacy_story != "[]":
+            return json.loads(self.legacy_story)[start:end]
+        query = self.story_query().with_entities(StoryEntry.role, StoryEntry.content)
+        query = query.order_by(StoryEntry.id).offset(start)
+        if end is not None:
+            query = query.limit(max(0, end - start))
+        return [dict(role=role, content=text) for role, text in query]
+
+    def prompt_entries(self, keywords, keep, candidates):
+        """Bound materialized history while retaining older matching clues."""
+        query = self.story_query().with_entities(StoryEntry.id, StoryEntry.role, StoryEntry.content)
+        query = query.order_by(StoryEntry.id.desc())
+        rows = query.limit(keep).all()
+        if keywords and len(rows) == keep and rows and candidates:
+            older = query.filter(StoryEntry.id < rows[-1].id, or_(*(
+                StoryEntry.content.icontains(word, autoescape=True) for word in keywords
+            )))
+            rows.extend(older.limit(candidates).all())
+        return [dict(role=r.role, content=r.content) for r in reversed(rows)]
+
     story_summary = Column(Text, default="null")  # JSON: StorySummary for context management
 
     # Progress

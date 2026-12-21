@@ -3,34 +3,40 @@ Game API — manages the active game session, DM narration, and player actions.
 """
 import json
 import logging
-from app.utils.time_utils import utcnow
+from time import perf_counter
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 if TYPE_CHECKING:
     from app.engine.combat import Combatant
 
+from app.api.combat import combat_snapshot
+from app.engine.turn_completion import complete_turn
+from app.engine.tool_budget import action_cost
+from app.engine.action_registry import validate_actions
+from app.engine.action_router import route_action
+from app.utils.time_utils import utcnow
 from app.models.database import get_db, get_session_factory
-from app.models.models import GameSave, Character, World
+from app.models.models import GameSave, Character, World, StoryEntry
+from app.llm.action_planner import get_action_planner_module
 from app.llm.dspy_config import ensure_dspy_configured
 from app.llm.dspy_modules import (
     get_dm_narration_module,
     get_dm_actionable_narration_module,
     stream_narration_dspy,
-    get_quest_detection_module,
-    get_npc_mood_detection_module,
-    get_game_flags_detection_module,
-    get_action_suggestions_module,
     get_skill_check_resolver_module,
 )
+from app.llm.turn_updates import get_turn_updates_module
 from app.prompts.dm_prompts import ENCOUNTER_PROMPT
 from app.engine.dice import roll_d20, ability_modifier, proficiency_bonus, roll_dice
-from app.engine.game_events import GameEvent
+from app.engine.game_events import GameEvent, GameEventType
 from app.engine.dm_functions import (
     dm_roll_d20,
     dm_roll_dice,
@@ -102,6 +108,25 @@ async def _dm_actionable_narrate(situation: str) -> tuple[str, list[dict]]:
         if not isinstance(actions, list):
             actions = []
         return narration, actions
+    return await run_in_threadpool(_call)
+
+
+async def _plan_game_actions(situation: str) -> list[dict]:
+    """Plan structured game_actions only, via DSPy (threadpool).
+
+    Actions-only counterpart to :func:`_dm_actionable_narrate` for the
+    streaming path: Phase 1 resolves the actions before narration is
+    streamed, so generating narration here would discard it. Returns
+    ``[]`` on failure / non-list output.
+    """
+    def _call() -> list[dict]:
+        ensure_dspy_configured()
+        module = get_action_planner_module()
+        result = module(situation=situation)
+        actions = getattr(result, "game_actions", None) or []
+        if not isinstance(actions, list):
+            return []
+        return [a for a in actions if isinstance(a, dict)]
     return await run_in_threadpool(_call)
 
 
@@ -481,6 +506,32 @@ def _concentration_for_dm(game_state: dict[str, Any], character: "Character | No
     return "\n".join(lines)
 
 
+def _tool_failure(action: dict) -> GameEvent | None:
+    """Preserve failure cards for invalid requests without executing them."""
+    args = action.get("args")
+    if not isinstance(args, dict):
+        return None
+    function = action.get("function")
+    if function == "give_item":
+        return GameEvent.loot(
+            "Item not granted", "give", str(args.get("item_name", ""))[:200], "misc",
+            success=False, message="Invalid item details.",
+        )
+    if function in ("apply_condition", "remove_condition"):
+        return GameEvent.condition_applied(
+            "Condition unchanged", "applied" if function == "apply_condition" else "removed",
+            str(args.get("condition", ""))[:64], str(args.get("target", "player"))[:128],
+            success=False, message="Unknown condition or invalid arguments.",
+        )
+    if function in ("cast_spell", "cast_spell_aoe"):
+        spell = str(args.get("spell_id", ""))[:128]
+        return GameEvent.spell_cast(
+            "Cast failed", spell, spell, 0, "", None, False,
+            message="Invalid spell arguments or targets.",
+        )
+    return None
+
+
 def _resolve_game_actions(
     game_actions: list[dict],
     game_state: dict[str, Any],
@@ -511,57 +562,22 @@ def _resolve_game_actions(
 
     events: list[GameEvent] = []
 
-    # Check if any combat actions are present
-    has_combat = any(
-        a.get("function") in ("attack", "damage", "roll_initiative")
-        for a in game_actions or []
-        if isinstance(a, dict)
-    )
-
-    # Check if any spell actions are present
-    has_spell = any(
-        a.get("function") in ("cast_spell", _AOE_SPELL_ACTION)
-        for a in game_actions or []
-        if isinstance(a, dict)
-    )
-
-    # Check if any inventory actions are present (Phase 4)
-    has_inventory = any(
-        a.get("function") in _INVENTORY_ACTIONS
-        for a in game_actions or []
-        if isinstance(a, dict)
-    )
-
-    # Check if any condition actions are present (Phase 5)
-    has_condition = any(
-        a.get("function") in _CONDITION_ACTIONS
-        for a in game_actions or []
-        if isinstance(a, dict)
-    )
-
-    # Load encounter if combat actions (or spell damage coupling) need it
-    encounter: Encounter | None = None
-    if has_combat and game_state.get("combat"):
+    rejected = []
+    game_actions = validate_actions(game_actions, rejected=rejected)
+    for invalid in rejected:
+        failure = _tool_failure(invalid)
+        if failure:
+            events.append(failure)
+    functions = {a["function"] for a in game_actions}
+    has_spell = bool(functions & {"cast_spell", _AOE_SPELL_ACTION})
+    has_inventory = bool(functions.intersection(_INVENTORY_ACTIONS))
+    encounter = None
+    if game_state.get("combat") and functions and game_state.get("in_combat", True):
         try:
             encounter = Encounter.from_dict(game_state["combat"])
-        except Exception as e:
-            logger.error(f"Failed to load encounter from game_state: {e}")
-
-    # An encounter is also useful for spell-damage coupling even without
-    # explicit combat actions (a cast_spell targeting a combatant).
-    if encounter is None and has_spell and game_state.get("combat"):
-        try:
-            encounter = Encounter.from_dict(game_state["combat"])
-        except Exception as e:
-            logger.error(f"Failed to load encounter for spell coupling: {e}")
-
-    # An encounter is also needed for condition actions targeting a combatant
-    # (apply_condition / remove_condition with a combatant_id target).
-    if encounter is None and has_condition and game_state.get("combat"):
-        try:
-            encounter = Encounter.from_dict(game_state["combat"])
-        except Exception as e:
-            logger.error(f"Failed to load encounter for condition coupling: {e}")
+        except Exception:
+            logger.exception("Cannot resolve actions against corrupt combat state")
+            return [], game_state
 
     # Load spellbook if spell actions exist and a character is available
     spellbook = None
@@ -586,15 +602,15 @@ def _resolve_game_actions(
         except Exception as e:
             logger.error(f"Failed to load inventory for DM item actions: {e}")
 
-    for action in game_actions or []:
-        if not isinstance(action, dict):
-            continue
-        func = action.get("function", "")
-        label = action.get("label", "Unknown")
-        args = action.get("args", {})
-        if not isinstance(args, dict):
-            args = {}
+    player = next((c for c in encounter.combatants if c.id == "player"), None) if encounter else None
+    for action in game_actions:
+        func, label, args = action["function"], action["label"], action["args"]
+        if player and character:
+            old_hp, old_ac = character.current_hp, character.armor_class
+            old_combat_hp = player.current_hp
         try:
+            cost = action_cost(encounter, func, args)
+            before_events = len(events)
             if func == "roll_dice":
                 sides = args.get("sides", 20)
                 modifier = args.get("modifier", 0)
@@ -745,6 +761,8 @@ def _resolve_game_actions(
                                 target_combatant, save_ability
                             )
 
+                if target_id and target_id != "player" and target_combatant is None:
+                    raise ValueError("Spell target is not in the encounter")
                 caster_mod = _caster_modifier_for_character(character, spellbook)
                 active_conditions = game_state.get("conditions", []) or []
 
@@ -861,7 +879,7 @@ def _resolve_game_actions(
                 if not aoe_spell_id:
                     logger.warning("Skipping cast_spell_aoe action: missing spell_id")
                     continue
-                target_ids = args.get("target_ids") or []
+                target_ids = list(dict.fromkeys(args.get("target_ids") or []))
                 if not target_ids or encounter is None:
                     # AoE needs both a target list and a live encounter.
                     from app.engine.spells import get_spell as _get_spell_aoe
@@ -1213,8 +1231,20 @@ def _resolve_game_actions(
                     game_state.pop("concentration", None)
             else:
                 logger.warning(f"Unknown game_action function: {func}")
+            if cost and len(events) > before_events and events[before_events].data.get("success", True):
+                encounter.current_combatant.spent_actions.append(cost)
         except Exception as e:
             logger.error(f"Failed to resolve game action {func}: {e}")
+        finally:
+            # Damage and potions affect the sheet directly, while attacks
+            # and targeted spells operate on the encounter's player.
+            if player and character:
+                if character.current_hp != old_hp:
+                    player.current_hp = character.current_hp
+                elif player.current_hp != old_combat_hp:
+                    character.current_hp = player.current_hp
+                if character.armor_class != old_ac:
+                    player.armor_class = character.armor_class
 
     # Persist spellbook back to character.spells if it was loaded/mutated
     if spellbook_loaded and spellbook is not None:
@@ -1254,31 +1284,36 @@ def _compute_skill_modifier(character: Character, skill: str) -> int:
         return 0
 
 
-def _detect_and_update_quests(
-    narration: str,
+def _turn_update_list(result: Any, field: str) -> list[Any]:
+    """Return a turn-update field as a list, or [] if absent/malformed."""
+    value = getattr(result, field, None)
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
+def _apply_quest_updates(
+    result: Any,
     game_state: dict[str, Any],
 ) -> tuple[dict[str, Any], list[str]]:
-    """Detect quest events in DM narration and update the quest log.
+    """Apply quest fields from a turn-updates prediction to the quest log.
+
+    Deterministic: only quests offered/completed/failed are applied, and
+    completion/failure only affect currently-active quests (matched by
+    the quest engine's case-insensitive partial-title match).
 
     Returns:
         Tuple of (updated game_state, list of information_revealed strings)
     """
     quest_log = extract_quest_log_from_game_state(game_state)
-    existing_titles = [q.title for q in quest_log.get_quests_by_status("active")]
-
-    try:
-        ensure_dspy_configured()
-        module = get_quest_detection_module()
-        result = module(narration=narration, existing_quests=existing_titles)
-    except Exception as e:
-        logger = __import__("logging").getLogger(__name__)
-        logger.error(f"Quest detection failed: {e}")
-        return game_state, []
 
     # Process new quests offered
-    for quest_data in getattr(result, "quests_offered", []):
+    for quest_data in _turn_update_list(result, "quests_offered"):
+        if not isinstance(quest_data, dict):
+            continue
+        title = quest_data.get("title")
+        if not isinstance(title, str) or not title.strip():
+            continue
         quest_log.add_quest(
-            title=quest_data.get("title", "Untitled Quest"),
+            title=title.strip(),
             description=quest_data.get("description", ""),
             giver=quest_data.get("giver", ""),
             objective=quest_data.get("objective", ""),
@@ -1286,57 +1321,62 @@ def _detect_and_update_quests(
         )
 
     # Process quests completed
-    for title in getattr(result, "quests_completed", []):
-        quest = quest_log.find_quest_by_title(title)
+    for title in _turn_update_list(result, "quests_completed"):
+        if not isinstance(title, str) or not title.strip():
+            continue
+        quest = quest_log.find_quest_by_title(title.strip())
         if quest and quest.status == "active":
             quest_log.update_quest_status(quest.id, "completed")
 
     # Process quests failed
-    for title in getattr(result, "quests_failed", []):
-        quest = quest_log.find_quest_by_title(title)
+    for title in _turn_update_list(result, "quests_failed"):
+        if not isinstance(title, str) or not title.strip():
+            continue
+        quest = quest_log.find_quest_by_title(title.strip())
         if quest and quest.status == "active":
             quest_log.update_quest_status(quest.id, "failed")
 
     # Merge updated quest log back into game state
     updated_state = merge_quest_log_into_game_state(game_state, quest_log)
-    info_revealed = getattr(result, "information_revealed", [])
+    info_revealed = [
+        item for item in _turn_update_list(result, "information_revealed")
+        if isinstance(item, str)
+    ]
     return updated_state, info_revealed
 
 
-def _detect_and_update_npc_mood(
-    narration: str,
+def _apply_npc_mood_updates(
+    result: Any,
     game_state: dict[str, Any],
 ) -> dict[str, Any]:
-    """Detect NPC mood changes in DM narration and update world state.
+    """Apply NPC mood changes from a turn-updates prediction to world state.
 
-    Returns:
-        Updated game_state with NPC relationship changes applied.
+    Trust changes are clamped to -20..20 as per the signature contract.
+    Returns updated game_state with NPC relationship changes applied.
     """
     world_state = extract_world_state_from_game_state(game_state)
 
-    try:
-        ensure_dspy_configured()
-        module = get_npc_mood_detection_module()
-        result = module(narration=narration)
-    except Exception as e:
-        logger = __import__("logging").getLogger(__name__)
-        logger.error(f"NPC mood detection failed: {e}")
-        return game_state
-
     # Process each detected mood change
-    for mood_change_data in getattr(result, "npc_mood_changes", []):
-        npc_name = mood_change_data.get("npc_name", "").strip()
-        trust_change = mood_change_data.get("trust_change", 0)
-        reason = mood_change_data.get("reason", "")
-
+    for mood_change_data in _turn_update_list(result, "npc_mood_changes"):
+        if not isinstance(mood_change_data, dict):
+            continue
+        npc_name = mood_change_data.get("npc_name", "")
+        if not isinstance(npc_name, str):
+            continue
+        npc_name = npc_name.strip()
         if not npc_name:
             continue
 
+        try:
+            trust_change = int(mood_change_data.get("trust_change", 0))
+        except (TypeError, ValueError):
+            trust_change = 0
         # Clamp trust change to -20..20 as per signature documented output range.
         # This is a safety net in case the LLM violates the contract.
         trust_change = max(-20, min(20, trust_change))
 
         # Apply the change via world_state
+        reason = mood_change_data.get("reason", "")
         interaction_summary = reason or f"Mood detected as {mood_change_data.get('mood_change', 'unknown')}"
         world_state.update_npc_relationship(
             npc_name=npc_name,
@@ -1345,64 +1385,101 @@ def _detect_and_update_npc_mood(
         )
 
     # Merge updated world state back into game state
-    updated_state = merge_world_state_into_game_state(game_state, world_state)
-    return updated_state
+    return merge_world_state_into_game_state(game_state, world_state)
 
 
-def _detect_and_update_game_flags(
-    narration: str,
+def _apply_game_flag_updates(
+    result: Any,
     game_state: dict[str, Any],
 ) -> dict[str, Any]:
-    """Detect game flags to set/clear in DM narration and update world state.
+    """Apply flag set/clear fields from a turn-updates prediction.
 
-    Returns:
-        Updated game_state with flag changes applied.
+    Returns updated game_state with flag changes applied.
     """
     world_state = extract_world_state_from_game_state(game_state)
 
-    try:
-        ensure_dspy_configured()
-        module = get_game_flags_detection_module()
-        result = module(narration=narration)
-    except Exception as e:
-        logger = __import__("logging").getLogger(__name__)
-        logger.error(f"Game flags detection failed: {e}")
-        return game_state
-
     # Process flags to set
-    for flag_name in getattr(result, "flags_to_set", []):
-        if flag_name:  # Skip empty strings
+    for flag_name in _turn_update_list(result, "flags_to_set"):
+        if isinstance(flag_name, str) and flag_name.strip():  # Skip empty strings
             world_state.set_flag(flag_name.strip(), True)
 
     # Process flags to clear
-    for flag_name in getattr(result, "flags_to_clear", []):
-        if flag_name:  # Skip empty strings
+    for flag_name in _turn_update_list(result, "flags_to_clear"):
+        if isinstance(flag_name, str) and flag_name.strip():  # Skip empty strings
             world_state.clear_flag(flag_name.strip())
 
     # Merge updated world state back into game state
-    updated_state = merge_world_state_into_game_state(game_state, world_state)
-    return updated_state
+    return merge_world_state_into_game_state(game_state, world_state)
 
 
-def _generate_action_suggestions(
+def _extract_action_suggestions(result: Any) -> list[str]:
+    """Extract scene-aware action suggestions from a turn-updates prediction.
+
+    Filters out empty/None suggestions. Returns [] if absent/malformed.
+    """
+    return [
+        s.strip() for s in _turn_update_list(result, "action_suggestions")
+        if isinstance(s, str) and s.strip()
+    ]
+
+
+async def _apply_turn_updates(
     narration: str,
-) -> list[str]:
-    """Generate scene-aware action suggestions based on DM narration.
+    game_state: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """Run one turn-updates prediction off the event loop and apply it.
+
+    Replaces the four serial post-narration DSPy calls (quests, NPC mood,
+    game flags, action suggestions) with a single prediction, applied
+    deterministically in the original order (quests, then mood, then
+    flags). On any failure the original game_state is returned unchanged
+    with no suggestions, so the turn still persists.
 
     Returns:
-        List of 4-6 action suggestions, empty list on failure.
+        Tuple of (updated game_state, action suggestions)
     """
-    try:
+    quest_log = extract_quest_log_from_game_state(game_state)
+    existing_titles = [q.title for q in quest_log.get_quests_by_status("active")]
+
+    def _call():
         ensure_dspy_configured()
-        module = get_action_suggestions_module()
-        result = module(narration=narration)
-        suggestions = getattr(result, "action_suggestions", [])
-        # Ensure we return a list, filter out empty/None suggestions
-        return [s.strip() for s in suggestions if s and s.strip()]
+        module = get_turn_updates_module()
+        return module(narration=narration, existing_quests=existing_titles)
+
+    try:
+        result = await run_in_threadpool(_call)
     except Exception as e:
-        logger = __import__("logging").getLogger(__name__)
-        logger.error(f"Action suggestions generation failed: {e}")
-        return []
+        logger.error(f"Turn updates failed: {e}")
+        return game_state, []
+
+    updated_state, _info_revealed = _apply_quest_updates(result, game_state)
+    updated_state = _apply_npc_mood_updates(result, updated_state)
+    updated_state = _apply_game_flag_updates(result, updated_state)
+    return updated_state, _extract_action_suggestions(result)
+
+
+def _resolved_prompt(user_prompt: str, game_actions: list[dict], game_events: list[GameEvent]) -> str:
+    check_results = _format_check_results(game_events)
+    narration_prompt = user_prompt
+    if check_results:
+        narration_prompt += "\n\n" + check_results
+
+    # The original scene describes the pre-turn state. Include actual
+    # tool outcomes so the narrator knows about hits, spent slots, etc.
+    outcomes = [
+        {"type": event.type.value, "label": event.label, "data": event.data}
+        for event in game_events if event.type != GameEventType.DICE_ROLL
+    ]
+    if outcomes:
+        narration_prompt += (
+            "\n\nEngine events (authoritative, check_prompt awaits a player roll):\n"
+            + json.dumps(outcomes, ensure_ascii=False, separators=(",", ":"))
+        )
+
+    if game_actions and not game_events:
+        narration_prompt += "\nThe engine rejected the proposed actions. Do not narrate success or state changes."
+
+    return narration_prompt
 
 
 def _format_check_results(game_events: list[GameEvent]) -> str:
@@ -1417,29 +1494,15 @@ def _format_check_results(game_events: list[GameEvent]) -> str:
     """
     parts: list[str] = []
     for event in game_events:
-        etype = getattr(event, "event_type", "") or ""
-        data = getattr(event, "data", {}) or {}
-        if etype == "dice_roll":
-            label = data.get("label", "Check")
-            roll = data.get("roll", "?")
-            modifier = data.get("modifier", 0)
-            total = data.get("total", "?")
-            dc = data.get("dc")
-            success = data.get("success")
-            mod_str = f"+{modifier}" if modifier and modifier > 0 else (str(modifier) if modifier else "")
-            dc_str = f" vs DC {dc}" if dc else ""
-            result_str = ""
-            if success is True:
-                result_str = " → SUCCESS"
-            elif success is False:
-                result_str = " → FAILURE"
-            parts.append(
-                f"  {label}: d20{mod_str} = {total}{dc_str}{result_str}"
-            )
-        elif etype == "check_prompt":
-            # check_prompt events are for the player to roll — skip since
-            # the backend already resolved them via dice_roll.
-            pass
+        if event.type != GameEventType.DICE_ROLL:
+            continue
+        data = event.data
+        line = f"  {event.label}: {data['total']}"
+        if data.get("dc") is not None:
+            line += f" vs DC {data['dc']}"
+        if data.get("success") is not None:
+            line += " → SUCCESS" if data["success"] else " → FAILURE"
+        parts.append(line)
     if not parts:
         return ""
     return "CHECK_RESULTS (already rolled — narrate the outcome accordingly):\n" + "\n".join(parts)
@@ -1612,23 +1675,12 @@ End with 2-3 clear choices for the player.
 
     narration = await _dm_narrate(situation=user_prompt)
 
-    # Detect and update quests
+    # One turn-updates prediction (quests, mood, flags, suggestions)
     game_state = json.loads(save.game_state)
-    game_state, _info_revealed = _detect_and_update_quests(narration, game_state)
-
-    # Detect and update NPC mood
-    game_state = _detect_and_update_npc_mood(narration, game_state)
-
-    # Detect and update game flags
-    game_state = _detect_and_update_game_flags(narration, game_state)
-
-    # Generate action suggestions
-    action_suggestions = _generate_action_suggestions(narration)
+    game_state, action_suggestions = await _apply_turn_updates(narration, game_state)
 
     # Save to story log
-    story_log = json.loads(save.story_log)
-    story_log.append({"role": "dm", "content": narration, "timestamp": utcnow().isoformat()})
-    save.story_log = json.dumps(story_log)
+    save.append_story({"role": "dm", "content": narration, "timestamp": utcnow().isoformat()})
     save.game_state = json.dumps(game_state)
     db.commit()
 
@@ -1824,26 +1876,15 @@ End with 2-3 clear choices for the player.
         try:
             save = db.query(GameSave).filter(GameSave.id == game_id).first()
             if save:
-                # Detect and update quests
+                # One turn-updates prediction (quests, mood, flags, suggestions)
                 game_state = json.loads(save.game_state)
-                game_state, _info_revealed = _detect_and_update_quests(narration, game_state)
+                game_state, action_suggestions = await _apply_turn_updates(narration, game_state)
 
-                # Detect and update NPC mood
-                game_state = _detect_and_update_npc_mood(narration, game_state)
-
-                # Detect and update game flags
-                game_state = _detect_and_update_game_flags(narration, game_state)
-
-                # Generate action suggestions
-                action_suggestions = _generate_action_suggestions(narration)
-
-                story_log = json.loads(save.story_log)
-                story_log.append({
+                save.append_story({
                     "role": "dm",
                     "content": narration,
                     "timestamp": utcnow().isoformat(),
                 })
-                save.story_log = json.dumps(story_log)
                 save.game_state = json.dumps(game_state)
                 db.commit()
         finally:
@@ -1854,9 +1895,26 @@ End with 2-3 clear choices for the player.
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
+async def _finish_turn(game_id, session_factory, turn_id=None):
+    return await complete_turn(
+        game_id, session_factory, _apply_turn_updates, get_context_manager(), turn_id
+    )
+
+
+@router.post("/{game_id}/turns/{turn_id}/updates")
+async def turn_updates(game_id: int, turn_id: str, session_factory=Depends(get_session_factory)):
+    result = await _finish_turn(game_id, session_factory, turn_id)
+    if result is None:
+        raise HTTPException(status_code=409, detail="Turn is no longer current")
+    return result
+
+
 @router.post("/{game_id}/action", response_model=DMResponse)
-async def player_action(game_id: int, action: PlayerAction, db: Session = Depends(get_db)):
+async def player_action(game_id: int, action: PlayerAction, db: Session = Depends(get_db),
+                        session_factory=Depends(get_session_factory)):
     """Process a player action and get DM response."""
+    await _finish_turn(game_id, session_factory)
+    db.expire_all()
     save = db.query(GameSave).filter(GameSave.id == game_id).first()
     if not save:
         raise HTTPException(status_code=404, detail="Game not found")
@@ -1864,7 +1922,7 @@ async def player_action(game_id: int, action: PlayerAction, db: Session = Depend
     character = save.character
     world = save.world
     game_state = json.loads(save.game_state)
-    story_log = json.loads(save.story_log)
+    story_count = save.story_query().count()
     
     # Context management
     context_manager = get_context_manager()
@@ -1876,10 +1934,7 @@ async def player_action(game_id: int, action: PlayerAction, db: Session = Depend
         summary = StorySummary.from_dict(summary_data)
     
     # Build context using context manager
-    recent_context = context_manager.build_context(
-        story_log=story_log,
-        summary=summary,
-    )
+    recent_context = context_manager.saved_context(save, story_count, summary, action.action)
     
     base_context = f"""\
 Character: {character.name} (Level {character.level} {character.race} {character.char_class})
@@ -1912,44 +1967,37 @@ Boss: {_boss_for_dm(game_state)}
 
 {base_context}"""
 
-    narration, game_actions = await _dm_actionable_narrate(situation=user_prompt)
+    game_actions = route_action(action.action, game_state, character)
+    routed = game_actions is not None
+    if game_actions is None:
+        narration, game_actions = await _dm_actionable_narrate(situation=user_prompt)
     game_events, game_state = _resolve_game_actions(game_actions, game_state, character=character)
+    if routed or _format_check_results(game_events) or (game_actions and not game_events):
+        narration = await _dm_narrate(situation=_resolved_prompt(user_prompt, game_actions, game_events))
 
-    # If checks were resolved, re-narrate with the actual results so the
-    # narrative reflects the dice outcome (not a fabricated one).
-    check_results = _format_check_results(game_events)
-    if check_results:
-        narration = await _dm_narrate(
-            situation=user_prompt + "\n\n" + check_results
-        )
-
-    # Detect and update quests
-    game_state, _info_revealed = _detect_and_update_quests(narration, game_state)
-
-    # Detect and update NPC mood
-    game_state = _detect_and_update_npc_mood(narration, game_state)
-
-    # Detect and update game flags
-    game_state = _detect_and_update_game_flags(narration, game_state)
-
-    # Generate action suggestions
-    action_suggestions = _generate_action_suggestions(narration)
+    # One turn-updates prediction (quests, mood, flags, suggestions)
+    game_state, action_suggestions = await _apply_turn_updates(narration, game_state)
+    game_state.pop("_turn", None)
 
     # Log the exchange
+    story_log = []
     story_log.append({"role": "player", "content": action.action, "timestamp": utcnow().isoformat()})
     story_log.append({"role": "dm", "content": narration, "timestamp": utcnow().isoformat()})
-    save.story_log = json.dumps(story_log)
+    story_log[-1]["mechanics"] = {"actions": game_actions, "events": [e.to_dict() for e in game_events]}
+    save.append_story(*story_log)
     save.game_state = json.dumps(game_state)
     save.updated_at = utcnow()
 
     # Check if we need to summarize
-    if context_manager.should_summarize(story_log, summary):
-        # Summarize asynchronously (we'll await it since this is already an async function)
-        new_summary = await context_manager.summarize_story(story_log, summary)
-        save.story_summary = json.dumps(new_summary.to_dict())
-        # Update current_act from summary if provided
-        if new_summary.current_act:
-            save.current_act = new_summary.current_act
+    if context_manager.should_summarize(range(story_count + 2), summary):
+        try:
+            new_summary = await context_manager.summarize_story(save.story_text(), summary)
+        except RuntimeError:
+            logger.warning("Deferring failed summary for game %s", game_id)
+        else:
+            if new_summary.summary:
+                save.story_summary = json.dumps(new_summary.to_dict())
+                save.current_act = new_summary.current_act or save.current_act
 
     db.commit()
 
@@ -1970,6 +2018,9 @@ async def player_action_stream(game_id: int, action: PlayerAction, session_facto
     to the story log once streaming completes. Emits ``chunk`` events followed
     by a ``done`` event that carries combat state metadata.
     """
+    started = perf_counter()
+    await _finish_turn(game_id, session_factory)
+    turn_id = uuid4().hex
     # Read phase: load the current game state in a short-lived session.
     db = session_factory()
     try:
@@ -1978,7 +2029,7 @@ async def player_action_stream(game_id: int, action: PlayerAction, session_facto
             raise HTTPException(status_code=404, detail="Game not found")
         character = save.character
         game_state = json.loads(save.game_state)
-        story_log = json.loads(save.story_log)
+        story_count = save.story_query().count()
         
         # Context management
         context_manager = get_context_manager()
@@ -1990,10 +2041,7 @@ async def player_action_stream(game_id: int, action: PlayerAction, session_facto
             summary = StorySummary.from_dict(summary_data)
         
         # Build context using context manager
-        recent_context = context_manager.build_context(
-            story_log=story_log,
-            summary=summary,
-        )
+        recent_context = context_manager.saved_context(save, story_count, summary, action.action)
         
         base_context = f"""\
 Character: {character.name} (Level {character.level} {character.race} {character.char_class})
@@ -2029,6 +2077,12 @@ Boss: {_boss_for_dm(game_state)}
         # Store character and game_state for use in the async stream
         stored_character = character
         stored_game_state = game_state
+        save_version = save.updated_at
+        current_act = save.current_act
+        character_before = {
+            field: getattr(character, field)
+            for field in ("spells", "inventory", "current_hp", "armor_class")
+        }
     finally:
         db.close()
 
@@ -2043,96 +2097,116 @@ Boss: {_boss_for_dm(game_state)}
         # can incorporate actual dice results. This replaces the old flow where
         # narration was streamed first and game actions resolved after.
         game_events: list[GameEvent] = []
+        game_actions = []
         try:
-            _, game_actions = await _dm_actionable_narrate(situation=user_prompt)
+            # The narration prompt says that absent CHECK_RESULTS imply no
+            # check. Planning happens before those results can exist.
+            planning_context = (
+                f"{base_context}\nRecent events: {recent_context}\n"
+                f"Player action: {action.action}"
+            )
+            game_actions = route_action(action.action, gs, stored_character)
+            if game_actions is None:
+                game_actions = await _plan_game_actions(situation=planning_context)
             game_events, gs = _resolve_game_actions(
                 game_actions, gs, character=stored_character
             )
         except Exception as e:
             logger.error(f"Pre-narration game action resolution failed: {e}")
 
+        planned = perf_counter()
+
         # ---- Phase 2: Build augmented prompt with check results ----
-        check_results = _format_check_results(game_events)
-        narration_prompt = user_prompt
-        if check_results:
-            narration_prompt += "\n\n" + check_results
+        narration_prompt = _resolved_prompt(user_prompt, game_actions, game_events)
 
         # ---- Phase 3: Stream narration (reflects check results) ----
         collected: list[str] = []
         try:
             async for chunk in stream_narration_dspy(user_prompt=narration_prompt):
+                if not collected:
+                    logger.info("Turn %s first chunk in %.0f ms (planning complete at %.0f ms)",
+                                game_id, (perf_counter() - started) * 1000,
+                                (planned - started) * 1000)
                 collected.append(chunk)
                 yield _sse({"type": "chunk", "content": chunk})
         except Exception as exc:  # noqa: BLE001 - surface errors to the client
             yield _sse({"type": "error", "message": str(exc)})
             return
 
+        narrated = perf_counter()
         narration = "".join(collected)
-        action_suggestions: list[str] = []
+        if not narration.strip():
+            yield _sse({"type": "error", "message": "The DM returned no narration."})
+            return
 
-        # ---- Phase 4: Persist everything in one pass ----
-        db = session_factory()
-        try:
-            save = db.query(GameSave).filter(GameSave.id == game_id).first()
-            if save:
-                log = json.loads(save.story_log)
-                now = utcnow().isoformat()
-                log.append({"role": "player", "content": action.action, "timestamp": now})
-                log.append({"role": "dm", "content": narration, "timestamp": now})
-                save.story_log = json.dumps(log)
-                save.updated_at = utcnow()
-
-                # Use the game_state mutated by game_actions (Phase 1).
-                game_state = gs
-
-                # Detect and update quests
-                game_state, _info_revealed = _detect_and_update_quests(narration, game_state)
-
-                # Detect and update NPC mood
-                game_state = _detect_and_update_npc_mood(narration, game_state)
-
-                # Detect and update game flags
-                game_state = _detect_and_update_game_flags(narration, game_state)
-
-                # Generate action suggestions
-                action_suggestions = _generate_action_suggestions(narration)
-
-                save.game_state = json.dumps(game_state)
-
-                # Persist character mutations from game actions (spells,
-                # inventory, HP, AC).
-                if stored_character is not None:
-                    save.character.spells = stored_character.spells
-                    save.character.inventory = stored_character.inventory
-                    save.character.current_hp = stored_character.current_hp
-                    save.character.armor_class = stored_character.armor_class
-
-                # Check if we need to summarize
-                local_summary = None
-                if save.story_summary and save.story_summary != "null":
-                    local_summary_data = json.loads(save.story_summary)
-                    local_summary = StorySummary.from_dict(local_summary_data)
-
-                if context_manager.should_summarize(log, local_summary):
-                    new_summary = await context_manager.summarize_story(log, local_summary)
-                    save.story_summary = json.dumps(new_summary.to_dict())
-                    if new_summary.current_act:
-                        save.current_act = new_summary.current_act
-
+        # The analysis marker is durable even if the browser disconnects.
+        game_state = gs
+        game_state["_turn"] = {"id": turn_id, "pending": True, "end": story_count + 2}
+        now = utcnow().isoformat()
+        log = [
+            {"role": "player", "content": action.action, "timestamp": now},
+            {"role": "dm", "content": narration, "timestamp": now,
+             "mechanics": {"actions": game_actions, "events": [e.to_dict() for e in game_events]}},
+        ]
+        changes = {"game_state": json.dumps(game_state)}
+        # Compare and write in one statement so a slower turn cannot overwrite
+        # a newer save. Roll back both writes if character state also changed.
+        character_changes = {
+            field: getattr(stored_character, field)
+            for field, before in character_before.items()
+            if getattr(stored_character, field) != before
+        }
+        with session_factory() as db:
+            saved = db.query(GameSave).filter_by(id=game_id, updated_at=save_version).update(
+                changes, synchronize_session=False
+            )
+            if saved and character_changes:
+                saved = db.query(Character).filter_by(
+                    id=stored_character.id, **character_before
+                ).update(character_changes, synchronize_session=False)
+            if saved:
+                db.get(GameSave, game_id).append_story(*log)
                 db.commit()
-        finally:
-            db.close()
+
+        if not saved:
+            yield _sse({"type": "error", "message": "Game changed during this turn. Reload to continue."})
+            return
+
+        completed = perf_counter()
+        logger.info("Turn %s completed in %.0f ms (post-narration %.0f ms, %d events)",
+                    game_id, (completed - started) * 1000,
+                    (completed - narrated) * 1000, len(game_events))
 
         # Refresh combat_active from the (possibly mutated) game_state.
-        final_combat_active = gs.get("in_combat", False)
+        final_combat_active = game_state.get("in_combat", False)
 
         # Emit game_event SSE events after narration.
         for event in game_events:
             yield _sse({"type": "game_event", "event": event.to_dict()})
 
-        yield _sse({"type": "done", "combat_active": final_combat_active, "action_suggestions": action_suggestions, "game_events": [e.to_dict() for e in game_events]})
+        yield _sse({
+            "type": "done", "combat_active": final_combat_active,
+            "action_suggestions": [], "game_events": [e.to_dict() for e in game_events],
+            "turn": {
+                "id": turn_id, "game_id": game_id, "current_act": current_act,
+                "character": {
+                    "hp" if key == "current_hp" else key: value
+                    for key, value in character_changes.items()
+                },
+                "game_state": {k: v for k, v in game_state.items() if k not in ("_turn", "combat")},
+                "combat": combat_snapshot(game_state),
+                "entries": [{k: e[k] for k in ("role", "content", "timestamp")} for e in log[-2:]],
+            },
+        })
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    async def finish_committed_turn():
+        try:
+            await _finish_turn(game_id, session_factory, turn_id)
+        except Exception:
+            logger.exception("Deferred turn %s needs recovery", turn_id)
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream",
+                             background=BackgroundTask(finish_committed_turn))
 
 
 @router.post("/{game_id}/resolve-check")
@@ -2174,6 +2248,18 @@ def _save_is_orphaned(save: GameSave) -> bool:
     return save.character is None or save.world is None
 
 
+@router.get("/{game_id}/story")
+def story_page(game_id: int, after: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
+               db: Session = Depends(get_db)):
+    """Replay entries after an opaque row cursor, including tool results."""
+    save = db.get(GameSave, game_id)
+    if not save:
+        raise HTTPException(status_code=404, detail="Game not found")
+    rows = save.story_query().filter(StoryEntry.id > after).order_by(StoryEntry.id).limit(limit + 1).all()
+    return {"entries": [json.loads(row.payload) for row in rows[:limit]],
+            "next_cursor": rows[limit - 1].id if len(rows) > limit else None}
+
+
 @router.get("/{game_id}/state")
 def get_game_state(game_id: int, db: Session = Depends(get_db)):
     """Get the current game state including story log."""
@@ -2209,6 +2295,9 @@ def get_game_state(game_id: int, db: Session = Depends(get_db)):
             "char_class": save.character.char_class,
             "level": save.character.level,
             "hp": save.character.current_hp,
+            "inventory": save.character.inventory,
+            "spells": save.character.spells,
+            "armor_class": save.character.armor_class,
             "max_hp": save.character.max_hp,
             "gold": save.character.gold,
             "alignment": save.character.alignment,

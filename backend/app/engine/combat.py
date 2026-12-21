@@ -102,6 +102,7 @@ class Combatant:
     athletics_bonus: Optional[int] = None
     acrobatics_bonus: Optional[int] = None
     # Ephemeral turn-scoped action state (serialized so mid-round saves persist).
+    spent_actions: list[str] = field(default_factory=list)
     dodging: bool = False
     disengaging: bool = False
     bonus_movement: int = 0   # extra movement granted by Dash this turn
@@ -188,6 +189,7 @@ class Combatant:
         Legendary creatures also regain all spent legendary actions at the
         start of their turn (Monster Manual p. 11).
         """
+        self.spent_actions.clear()
         self.dodging = False
         if self.legendary_budget_max > 0:
             self.legendary_budget_used = 0
@@ -282,6 +284,7 @@ class Combatant:
             "dexterity": self.dexterity,
             "athletics_bonus": self.athletics_bonus,
             "acrobatics_bonus": self.acrobatics_bonus,
+            "spent_actions": list(self.spent_actions),
             "dodging": self.dodging,
             "disengaging": self.disengaging,
             "bonus_movement": self.bonus_movement,
@@ -335,6 +338,7 @@ class Combatant:
             dexterity=data.get("dexterity", 10),
             athletics_bonus=data.get("athletics_bonus"),
             acrobatics_bonus=data.get("acrobatics_bonus"),
+            spent_actions=list(data.get("spent_actions", [])),
             dodging=data.get("dodging", False),
             disengaging=data.get("disengaging", False),
             bonus_movement=data.get("bonus_movement", 0),

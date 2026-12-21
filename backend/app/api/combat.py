@@ -169,6 +169,11 @@ def get_combat_state(game_id: int, db: Session = Depends(get_db)):
 
     game_state = json.loads(save.game_state)
 
+    return combat_snapshot(game_state)
+
+
+def combat_snapshot(game_state: dict) -> dict:
+    """Shared representation for the combat endpoint and streamed turns."""
     if not game_state.get("in_combat", False):
         return {"in_combat": False}
 
