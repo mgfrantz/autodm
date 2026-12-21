@@ -247,11 +247,9 @@ def effective_caster_level(char_level: int, caster_type: CasterType) -> int:
     if caster_type == CasterType.FULL:
         eff = char_level
     elif caster_type == CasterType.HALF:
-        # Half casters don't get slots until level 2, but the table already
-        # returns [2,0,...] at effective level 1, which is fine.
-        eff = math.ceil(char_level / 2)
+        eff = math.ceil(char_level / 2) if char_level >= 2 else 0
     elif caster_type == CasterType.THIRD:
-        eff = math.ceil(char_level / 3)
+        eff = math.ceil(char_level / 3) if char_level >= 3 else 0
     else:
         eff = 0
     return max(1, eff) if eff else 0
@@ -3010,12 +3008,9 @@ class Spellbook:
             return False
         if spell.is_cantrip:
             return True
-        # Need an available slot at or above the spell's level.
-        target = slot_level or spell.level
-        for lvl in range(max(spell.level, target), 10):
-            if self.available_slots(lvl) > 0:
-                return True
-        return False
+        if slot_level is not None:
+            return slot_level >= spell.level and self.available_slots(slot_level) > 0
+        return any(self.available_slots(lvl) for lvl in range(spell.level, 10))
 
     # --- Casting ---------------------------------------------------------
 
@@ -3037,39 +3032,12 @@ class Spellbook:
             active_conditions: List of active condition names (e.g., ['stunned', 'grappled'])
                 that may prevent spellcasting due to component restrictions.
         """
-        sid = _norm(spell_id)
-        spell = get_spell(sid)
-        if spell is None:
-            return CastOutcome(False, f"Unknown spell: {spell_id}")
-        if not self.is_caster:
-            return CastOutcome(False, f"{self.char_class} cannot cast spells")
-        if spell not in self.castable_spells():
-            return CastOutcome(False, f"{spell.name} is not available to cast "
-                                      "(not known/prepared)")
-
-        # Check component restrictions
-        conditions = active_conditions or []
-        can_cast, reason = can_cast_with_conditions(spell.parsed_components, conditions)
-        if not can_cast:
-            return CastOutcome(False, reason)
-
-        if spell.is_cantrip:
-            used_level = 0
-        else:
-            # Determine the slot to expend: caller's choice, else the lowest
-            # available slot at or above the spell's level.
-            target = slot_level or spell.level
-            chosen = next(
-                (lvl for lvl in range(max(spell.level, target), 10)
-                 if self.available_slots(lvl) > 0),
-                None,
-            )
-            if chosen is None:
-                return CastOutcome(False, f"No spell slots available for {spell.name}")
-            if slot_level is not None and self.available_slots(slot_level) <= 0:
-                return CastOutcome(False, f"No level-{slot_level} slots available")
-            used_level = slot_level or chosen
-            self._slots_used[used_level - 1] += 1
+        prepared = self.prepare_cast(spell_id, slot_level, active_conditions)
+        if not prepared.success:
+            return prepared
+        spell = prepared.spell
+        used_level = prepared.slot_level
+        assert spell is not None and used_level is not None
 
         prof = proficiency_bonus(self.level)
         effect = resolve_spell_effect(
@@ -3142,6 +3110,8 @@ class Spellbook:
         else:
             # Determine the slot to expend: caller's choice, else the lowest
             # available slot at or above the spell's level.
+            if slot_level is not None and slot_level < spell.level:
+                return CastOutcome(False, f"{spell.name} requires a level-{spell.level} slot or higher")
             target = slot_level or spell.level
             chosen = next(
                 (lvl for lvl in range(max(spell.level, target), 10)
