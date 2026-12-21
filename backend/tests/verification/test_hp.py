@@ -41,8 +41,9 @@ def test_hp_transition(monkeypatch, level, action):
     else:
         expected = z3.If(amount >= cap - hp, cap, hp + amount)
 
+    expected = z3.If(amount < 0, hp, expected)
     solver = z3.Solver()
-    solver.add(base >= 1, hp >= 0, hp <= cap, amount >= 0)
+    solver.add(base >= 1, hp >= 0, hp <= cap)
     solver.add(z3.Or(actor.effective_max_hp != cap, returned != after,
                      after < 0, after > cap, after != expected))
     result = solver.check()
