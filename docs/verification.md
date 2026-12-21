@@ -9,7 +9,8 @@ the regular backend pytest suite. They need no model credentials.
 the actual Combatant damage and healing methods with symbolic integers.
 Think of these as blanks Z3 can fill with any whole numbers satisfying the
 starting conditions. Base maximum HP is positive, current HP lies between
-zero and the effective maximum, and the incoming amount is nonnegative.
+zero and the effective maximum, and the incoming amount can be any integer.
+Negative damage and negative healing count as zero.
 
 The check asks whether any choice of those numbers can produce a wrong
 result. Damage must stop at zero. Healing must stop at the maximum, which
@@ -31,8 +32,7 @@ listed in the test.
 
 These checks cover individual operations. They do not establish that every
 caller validates its inputs, that saves restore valid state, or that the DM
-chooses the right action. In particular, directly passing negative damage
-can increase HP past the cap, and negative healing can push HP below zero.
+chooses the right action.
 
 For future checks, start with a rule in plain language and identify the
 allowed starting states. Use enumeration for small choices like d20 rolls,
