@@ -27,6 +27,9 @@ def main():
     except KeyboardInterrupt:
         return 0
     finally:
+        # Both Make and uv can forward the same terminal interrupt.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         for server in servers:
             with suppress(ProcessLookupError):
                 os.killpg(server.pid, signal.SIGTERM)
