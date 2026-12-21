@@ -15,7 +15,7 @@ from app.models.models import GameSave, Character
 from app.engine.combat import Encounter, Combatant, Attack, AttackResult
 from app.engine import conditions as conditions_mod
 from app.engine import environment as environment_mod
-from app.engine.dice import ability_modifier
+from app.engine.dice import ability_modifier, proficiency_bonus
 from app.engine.leveling import apply_xp
 from app.engine.skills import calculate_skill_modifier
 
@@ -541,7 +541,6 @@ def _build_player_combat_stats(character: Character) -> tuple[list[Attack], int]
         return fallback_attacks, character.armor_class
 
     try:
-        from app.engine.dice import proficiency_bonus as prof_for_level
         from app.engine.equipment import compute_equipment_combat_stats
 
         cls = character.primary_class or character.char_class or "commoner"
@@ -551,7 +550,7 @@ def _build_player_combat_stats(character: Character) -> tuple[list[Attack], int]
             dexterity=character.dexterity or 10,
             constitution=character.constitution or 10,
             wisdom=character.wisdom or 10,
-            proficiency=prof_for_level(character.level or 1),
+            proficiency=proficiency_bonus(character.level or 1),
             char_class=cls,
             level=character.level or 1,
         )
@@ -567,7 +566,7 @@ def _build_attacks_for_class(char_class: str, level: int) -> list[Attack]:
     """Build a simple attack list based on character class (MVP)."""
     # Simplified attack calculations for MVP
     # In a full implementation, this would use proper DnD mechanics
-    proficiency = 1 + (level - 1) // 4  # Proficiency bonus
+    proficiency = proficiency_bonus(level)
 
     attacks: list[Attack] = []
 
