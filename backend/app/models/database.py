@@ -20,6 +20,8 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def init_db():
     """Create all tables."""
+    if DATABASE_URL == f"sqlite:///{_DEFAULT_DB_PATH}":
+        _DEFAULT_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
 
 
