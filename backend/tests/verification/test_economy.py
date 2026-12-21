@@ -5,9 +5,6 @@ levels cross-checks ``execute_buy`` / ``execute_sell`` against a conservation
 oracle: total gold (player + merchant) is invariant on every transaction,
 successful or not; a buy moves exactly ``quantity`` items stock->inventory and a
 sell removes exactly ``quantity``; and failed transactions mutate nothing.
-
-The final test pins a genuine bug (empty item id after buying non-stackable
-gear) and is left failing until the engine is fixed.
 """
 
 from app.engine.inventory import (
@@ -94,19 +91,13 @@ def test_sell_conservation():
 
 
 def test_buy_nonstackable_gets_unique_nonempty_id():
-    """BUG (leave failing): buying non-stackable gear must mint a fresh id.
-
-    ``execute_buy`` copies the stock item via ``Item.from_dict`` (whose
-    ``__post_init__`` already minted the stock item's id) and then overwrites it
-    with ``object.__setattr__(bought, "id", "")`` — intending to "force a new
-    UUID", but the empty id is never regenerated after construction, so the
-    player gets items with id ``""`` and multiple copies collide.
-    """
+    """Each purchased weapon needs its own ID for equipping and resale."""
     m = create_merchant("blacksmith", "town")
     inv = Inventory()
     entry = next(e for e in m.stock if e.item.item_type == ItemType.WEAPON)
     res, _ = execute_buy(m, inv, 10_000, entry.item.id, 2)
     assert res.success
     ids = [s.item.id for s in inv.slots if s.item.item_type == ItemType.WEAPON]
-    assert ids and all(ids), f"bought items have empty ids: {ids!r}"
+    assert len(ids) == 2 and entry.item.id not in ids
+    assert all(ids), f"bought items have empty ids: {ids!r}"
     assert len(set(ids)) == len(ids), f"bought items share an id: {ids!r}"
