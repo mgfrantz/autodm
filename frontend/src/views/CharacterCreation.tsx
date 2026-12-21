@@ -1,13 +1,45 @@
-import { useEffect, useState } from 'react'
+/**
+ * Character creation wizard (AutoDM UI phase 4).
+ *
+ * Four accessible, responsive steps over one preserved form object:
+ *   1. Identity  — name, race, optional decorative portrait, alignment
+ *   2. Calling   — class (with descriptions), background, quick build
+ *   3. Abilities — six scores within the standard-array budget
+ *   4. Story     — backstory, traits, ideal/bond/flaw, review, creation
+ *
+ * The shell owns all state and the backend calls; step components are pure
+ * presentational views. The persistent summary sits alongside every step.
+ */
+
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { createCharacter, generateCharacterFlavor, listBackgrounds, getBackground, setCharacterBackground, listAlignments } from '../stores/api'
-import { recommendStats, totalPoints, isOverBudget, STAT_BUDGET, type AbilityScores } from '../utils/statRecommend'
+import {
+  createCharacter,
+  generateCharacterFlavor,
+  listBackgrounds,
+  getBackground,
+  setCharacterBackground,
+  listAlignments,
+} from '../stores/api'
+import {
+  recommendStats,
+  totalPoints,
+  isOverBudget,
+  STAT_BUDGET,
+  type AbilityScores,
+} from '../utils/statRecommend'
+import WizardStepper, { type WizardStepDef } from '../components/character/WizardStepper'
+import WizardSummary from '../components/character/WizardSummary'
+import IdentityStep from '../components/character/IdentityStep'
+import CallingStep from '../components/character/CallingStep'
+import AbilitiesStep from '../components/character/AbilitiesStep'
+import StoryStep from '../components/character/StoryStep'
+import { MAX_TRAITS, quickBuildName, type CharacterForm, type FormUpdate, type WizardErrors } from '../components/character/wizardData'
 import type { BackgroundSummary, BackgroundDetail, AlignmentSummary } from '../types'
 
-const RACES = ['Human', 'Elf', 'Dwarf', 'Halfling', 'Gnome', 'Half-Elf', 'Half-Orc', 'Tiefling', 'Dragonborn']
-const CLASSES = ['Barbarian', 'Bard', 'Cleric', 'Druid', 'Fighter', 'Monk', 'Paladin', 'Ranger', 'Rogue', 'Sorcerer', 'Warlock', 'Wizard']
 // Fallback if the backgrounds API is unreachable.
 const FALLBACK_BACKGROUNDS = ['Acolyte', 'Criminal', 'Folk Hero', 'Noble', 'Sage', 'Soldier', 'Urchin', 'Outlander', 'Charlatan', 'Entertainer']
+
 // Fallback nine alignments if the alignment API is unreachable.
 const FALLBACK_ALIGNMENTS: AlignmentSummary[] = [
   { id: 'lawful_good', name: 'Lawful Good', abbreviation: 'LG', ethics: 'lawful', morals: 'good', description: 'Honors the spirit and letter of the law.' },
@@ -21,25 +53,29 @@ const FALLBACK_ALIGNMENTS: AlignmentSummary[] = [
   { id: 'chaotic_evil', name: 'Chaotic Evil', abbreviation: 'CE', ethics: 'chaotic', morals: 'evil', description: 'Acts with arbitrary violence and bloodlust.' },
 ]
 
-// Tailwind text-color class per morals axis for the alignment grid.
-const MORALS_COLOR: Record<string, string> = {
-  good: 'text-leaf-400',
-  neutral: 'text-parchment-300',
-  evil: 'text-blood-400',
-}
+const STEPS: WizardStepDef[] = [
+  { id: 'identity', title: 'Identity' },
+  { id: 'calling', title: 'Calling' },
+  { id: 'abilities', title: 'Abilities' },
+  { id: 'story', title: 'Story' },
+]
 
-const SKILL_LABELS: Record<string, string> = {
-  athletics: 'Athletics', acrobatics: 'Acrobatics', sleight_of_hand: 'Sleight of Hand', stealth: 'Stealth',
-  arcana: 'Arcana', history: 'History', investigation: 'Investigation', nature: 'Nature', religion: 'Religion',
-  animal_handling: 'Animal Handling', insight: 'Insight', medicine: 'Medicine', perception: 'Perception', survival: 'Survival',
-  deception: 'Deception', intimidation: 'Intimidation', performance: 'Performance', persuasion: 'Persuasion',
-}
+const STEP_HINTS = [
+  'Who walks into the story? Name them, choose their ancestry, and set their moral compass.',
+  'What path do they follow? Choose a class and the background that shaped them.',
+  'How capable are they? Assign six scores within the standard-array budget.',
+  'What is their tale? Write the details, generate inspiration, and review your hero.',
+]
+
+const ABILITY_KEYS = ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma'] as const
 
 export default function CharacterCreation() {
   const navigate = useNavigate()
-  const [loading, setLoading] = useState(false)
+  const [step, setStep] = useState(0)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const prevStep = useRef(step)
 
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<CharacterForm>({
     name: '',
     race: 'Human',
     char_class: 'Fighter',
@@ -52,11 +88,16 @@ export default function CharacterCreation() {
     wisdom: 10,
     charisma: 8,
     backstory: '',
-    personality_traits: [] as string[],
+    // Seeded so traits are editable from the very first render.
+    personality_traits: [''],
     ideal: '',
     bond: '',
     flaw: '',
   })
+
+  const [portrait, setPortrait] = useState<string | null>(null)
+  const [errors, setErrors] = useState<WizardErrors>({})
+  const [quickBuildNote, setQuickBuildNote] = useState<string | null>(null)
 
   // Background registry + live detail preview
   const [backgrounds, setBackgrounds] = useState<string[]>(FALLBACK_BACKGROUNDS)
@@ -68,14 +109,15 @@ export default function CharacterCreation() {
 
   const [generating, setGenerating] = useState(false)
   const [genError, setGenError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
     listBackgrounds()
       .then((list: BackgroundSummary[]) => {
         if (cancelled) return
-        // Show canonical (non-variant) backgrounds first for a clean picker,
-        // then variants — keeps the list complete but tidy.
+        // Canonical (non-variant) backgrounds first for a clean picker, then variants.
         const primary = list.filter((b) => !b.variant_of).map((b) => b.name)
         const variants = list.filter((b) => b.variant_of).map((b) => b.name)
         const ordered = [...primary, ...variants]
@@ -105,10 +147,31 @@ export default function CharacterCreation() {
     return () => { cancelled = true }
   }, [form.background])
 
-  const update = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) =>
-    setForm((prev) => ({ ...prev, [key]: value }))
+  // Move focus to the step heading after navigation so keyboard and screen
+  // reader users land at the start of the new step.
+  useEffect(() => {
+    if (prevStep.current !== step) {
+      headingRef.current?.focus()
+      prevStep.current = step
+    }
+  }, [step])
 
-  // --- Ability-score recommendation & budget ---
+  const clearError = (key: keyof WizardErrors) => {
+    setErrors((prev) => {
+      if (!prev[key]) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
+
+  const update: FormUpdate = (key, value) => {
+    setForm((prev) => ({ ...prev, [key]: value }))
+    if (key === 'name') clearError('name')
+    if ((ABILITY_KEYS as readonly string[]).includes(key)) clearError('abilities')
+  }
+
+  // --- Ability-score budget ---
   const currentScores: AbilityScores = {
     strength: form.strength,
     dexterity: form.dexterity,
@@ -120,51 +183,108 @@ export default function CharacterCreation() {
   const spent = totalPoints(currentScores)
   const overBudget = isOverBudget(currentScores)
 
-  const applyRecommendedStats = (charClass: string) => {
-    const rec = recommendStats(charClass)
-    setForm((prev) => ({ ...prev, ...rec }))
+  const applyRecommendedStats = () => {
+    setForm((prev) => ({ ...prev, ...recommendStats(prev.char_class) }))
+    clearError('abilities')
   }
 
-  const handleSubmit = async () => {
-    setLoading(true)
-    try {
-      // Create the character without a background, then apply the background
-      // via its dedicated endpoint so the starting equipment + gold pouch are
-      // granted (the create endpoint only stores the background string).
-      const { background: _bg, ...createPayload } = form
-      void _bg
-      const character = await createCharacter(createPayload)
-      try {
-        await setCharacterBackground(character.id, form.background, true)
-      } catch {
-        // Equipment grant is best-effort; the character is still valid.
-      }
-      navigate('/world/new', { state: { characterId: character.id } })
-    } catch (err) {
-      alert('Failed to create character. Is the backend running?')
-      setLoading(false)
+  // --- Navigation & validation ---
+
+  const goTo = (index: number) => {
+    setErrors({})
+    setStep(index)
+  }
+
+  const goBack = () => {
+    setErrors({})
+    setStep((s) => Math.max(s - 1, 0))
+  }
+
+  const validateStep = (index: number): boolean => {
+    if (index === 0 && !form.name.trim()) {
+      setErrors({ name: 'Give your hero a name before continuing.' })
+      return false
     }
+    if (index === 2 && overBudget) {
+      setErrors({
+        abilities: `Your scores total ${spent} points; the standard-array budget is ${STAT_BUDGET}. Lower a few scores to continue.`,
+      })
+      return false
+    }
+    return true
+  }
+
+  const goNext = () => {
+    if (!validateStep(step)) return
+    setErrors({})
+    setStep((s) => Math.min(s + 1, STEPS.length - 1))
+  }
+
+  const goCreate = () => {
+    if (!form.name.trim()) {
+      setStep(0)
+      setErrors({ name: 'Give your hero a name before creating them.' })
+      return
+    }
+    if (overBudget) {
+      setStep(2)
+      setErrors({
+        abilities: `Your scores total ${spent} points; the standard-array budget is ${STAT_BUDGET}. Lower a few scores to create your hero.`,
+      })
+      return
+    }
+    void handleSubmit()
+  }
+
+  // --- Actions ---
+
+  const handleQuickBuild = () => {
+    const rec = recommendStats(form.char_class)
+    const needsName = !form.name.trim()
+    setForm((prev) => ({
+      ...prev,
+      ...rec,
+      name: prev.name.trim() ? prev.name : quickBuildName(prev.char_class),
+    }))
+    clearError('abilities')
+    clearError('name')
+    setQuickBuildNote(
+      `Ready-to-play ${form.char_class}: recommended spread applied${needsName ? ', with a placeholder name you can change' : ''}.`,
+    )
   }
 
   const handleGenerateFlavor = async () => {
     setGenerating(true)
     setGenError(null)
-    // Recommend class-appropriate ability scores alongside the flavour text.
-    applyRecommendedStats(form.char_class)
+    // Recommend class-appropriate ability scores alongside the flavour text,
+    // and send exactly those scores so the payload matches what is displayed.
+    const rec = recommendStats(form.char_class)
+    setForm((prev) => ({ ...prev, ...rec }))
     try {
       const flavor = await generateCharacterFlavor({
-        race: form.race, char_class: form.char_class,
-        background: form.background, alignment: form.alignment,
-        strength: form.strength, dexterity: form.dexterity,
-        constitution: form.constitution, intelligence: form.intelligence,
-        wisdom: form.wisdom, charisma: form.charisma,
+        race: form.race,
+        char_class: form.char_class,
+        background: form.background,
+        alignment: form.alignment,
+        strength: rec.strength,
+        dexterity: rec.dexterity,
+        constitution: rec.constitution,
+        intelligence: rec.intelligence,
+        wisdom: rec.wisdom,
+        charisma: rec.charisma,
       })
-      update('name', flavor.name)
-      update('backstory', flavor.backstory)
-      update('personality_traits', flavor.personality_traits)
-      update('ideal', flavor.ideal)
-      update('bond', flavor.bond)
-      update('flaw', flavor.flaw)
+      setForm((prev) => ({
+        ...prev,
+        name: flavor.name,
+        backstory: flavor.backstory,
+        personality_traits: flavor.personality_traits.length
+          ? flavor.personality_traits.slice(0, MAX_TRAITS)
+          : [''],
+        ideal: flavor.ideal,
+        bond: flavor.bond,
+        flaw: flavor.flaw,
+      }))
+      clearError('name')
     } catch {
       setGenError('Could not generate character details. You can write your own backstory below.')
     } finally {
@@ -172,274 +292,140 @@ export default function CharacterCreation() {
     }
   }
 
-  const abilityLabels: [string, keyof typeof form][] = [
-    ['Strength', 'strength'],
-    ['Dexterity', 'dexterity'],
-    ['Constitution', 'constitution'],
-    ['Intelligence', 'intelligence'],
-    ['Wisdom', 'wisdom'],
-    ['Charisma', 'charisma'],
-  ]
+  const handleSubmit = async () => {
+    setLoading(true)
+    setSubmitError(null)
+    try {
+      // Create the character without a background, then apply the background
+      // via its dedicated endpoint so the starting equipment + gold pouch are
+      // granted (the create endpoint only stores the background string).
+      const { background: _background, ...createPayload } = form
+      void _background
+      const character = await createCharacter({
+        ...createPayload,
+        personality_traits: form.personality_traits.map((t) => t.trim()).filter(Boolean),
+      })
+      try {
+        await setCharacterBackground(character.id, form.background, true)
+      } catch {
+        // Equipment grant is best-effort; the character is still valid.
+      }
+      navigate('/world/new', { state: { characterId: character.id } })
+    } catch {
+      setSubmitError('Failed to create character. Is the backend running?')
+      setLoading(false)
+    }
+  }
 
   return (
-    <div className="max-w-2xl mx-auto p-4 sm:p-8 view-enter">
-      <h1 className="font-fantasy text-3xl sm:text-4xl text-parchment-200 mb-2 animate-slide-up">Create Your Hero</h1>
+    <div className="max-w-5xl mx-auto p-4 sm:p-8 view-enter">
+      <header className="mb-4 sm:mb-6 animate-slide-up">
+        <h1 className="font-fantasy text-3xl sm:text-4xl text-parchment-200">Create Your Hero</h1>
+        <p className="text-parchment-400 text-sm mt-1">
+          A four-chapter prologue before your first adventure.
+        </p>
+      </header>
 
-      <div className="panel space-y-6 mt-6 animate-slide-up">
-        <div>
-          <label className="block text-parchment-300 mb-2 font-semibold">Character Name</label>
-          <input
-            className="input-field w-full"
-            value={form.name}
-            onChange={(e) => update('name', e.target.value)}
-            placeholder="Enter your hero's name..."
-          />
-        </div>
-        <div>
-          <label className="block text-parchment-300 mb-2 font-semibold">Race</label>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {RACES.map((r) => (
-              <button
-                key={r}
-                onClick={() => update('race', r)}
-                className={`py-2 rounded-lg text-sm transition-all duration-200
-                  ${form.race === r ? 'bg-blood-600 text-parchment-50 shadow-md shadow-blood-900/40' : 'bg-parchment-700 text-parchment-300 hover:bg-parchment-600 hover:-translate-y-0.5'}`}
-              >
-                {r}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <label className="block text-parchment-300 mb-2 font-semibold">Class</label>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {CLASSES.map((c) => (
-              <button
-                key={c}
-                onClick={() => update('char_class', c)}
-                className={`py-2 rounded-lg text-sm transition-all duration-200
-                  ${form.char_class === c ? 'bg-blood-600 text-parchment-50 shadow-md shadow-blood-900/40' : 'bg-parchment-700 text-parchment-300 hover:bg-parchment-600 hover:-translate-y-0.5'}`}
-              >
-                {c}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <label className="block text-parchment-300 mb-2 font-semibold">Background</label>
-          <select
-            className="input-field w-full"
-            value={form.background}
-            onChange={(e) => update('background', e.target.value)}
-          >
-            {backgrounds.map((b) => <option key={b} value={b}>{b}</option>)}
-          </select>
-        </div>
+      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_17rem] lg:gap-6 lg:items-start">
+        <div className="order-2 lg:order-1 min-w-0">
+          <WizardStepper steps={STEPS} current={step} onGo={goTo} />
 
-        {/* Live background preview */}
-        {bgLoading ? (
-          <div className="text-parchment-500 text-xs italic">Loading background…</div>
-        ) : bgDetail ? (
-          <div className="rounded-lg border border-arcane-700/40 bg-arcane-900/20 p-3 space-y-2 animate-fade-in">
-            {bgDetail.feature && (
-              <div>
-                <div className="text-arcane-300 font-semibold text-sm flex items-center gap-1">
-                  <span>✦</span> Feature: {bgDetail.feature.name}
-                </div>
-                <p className="text-parchment-400 text-xs mt-1 leading-relaxed">{bgDetail.feature.description}</p>
-              </div>
-            )}
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs pt-1">
-              <span className="text-parchment-300">
-                <span className="text-parchment-500">Skills:</span>{' '}
-                {bgDetail.skill_proficiencies.map((s) => SKILL_LABELS[s] ?? s).join(', ') || '—'}
-              </span>
-              {bgDetail.extra_languages > 0 && (
-                <span className="text-parchment-300">
-                  <span className="text-parchment-500">Languages:</span> +{bgDetail.extra_languages} of choice
-                </span>
-              )}
-              <span className="text-gold-400">
-                <span className="text-parchment-500">Gold:</span> {bgDetail.equipment_gold} gp
-              </span>
-            </div>
-            {bgDetail.equipment.length > 0 && (
-              <div className="text-xs text-parchment-400">
-                <span className="text-parchment-500">Equipment:</span>{' '}
-                {bgDetail.equipment.map((e) => (e.quantity > 1 ? `${e.name} ×${e.quantity}` : e.name)).join(', ')}
-              </div>
-            )}
-          </div>
-        ) : null}
-
-        <div>
-          <label className="block text-parchment-300 mb-2 font-semibold">Alignment</label>
-          <p className="text-parchment-500 text-xs mb-2">
-            The classic nine alignments. This shapes how the DM portrays your hero and how the world reacts.
-          </p>
-          <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-            {alignments.map((a) => {
-              const selected = form.alignment === a.id
-              return (
-                <button
-                  key={a.id}
-                  onClick={() => update('alignment', a.id)}
-                  title={a.description}
-                  className={`flex flex-col items-center justify-center py-2 px-1 rounded-lg text-center transition-all duration-200 border
-                    ${selected
-                      ? 'bg-blood-600 text-parchment-50 border-blood-400 shadow-md shadow-blood-900/40 scale-105'
-                      : 'bg-parchment-800/60 text-parchment-400 border-parchment-700/40 hover:bg-parchment-700 hover:-translate-y-0.5'}`}
-                >
-                  <span className={`font-fantasy text-sm sm:text-base ${selected ? 'text-parchment-50' : MORALS_COLOR[a.morals] ?? 'text-parchment-300'}`}>
-                    {a.abbreviation}
-                  </span>
-                  <span className="text-[10px] sm:text-xs leading-tight mt-0.5">
-                    {a.name === 'True Neutral' ? 'Neutral' : a.name.split(' ').length === 2 ? a.name.split(' ')[0] : 'Neutral'}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-          {(() => {
-            const sel = alignments.find((a) => a.id === form.alignment)
-            return sel ? (
-              <p className="text-parchment-400 text-xs mt-2 italic leading-relaxed">
-                <span className={`font-semibold not-italic ${MORALS_COLOR[sel.morals] ?? 'text-parchment-300'}`}>{sel.name}.</span>{' '}
-                {sel.description}
+          <div className="panel p-4 sm:p-6">
+            <div className="mb-4 sm:mb-5">
+              <p className="text-[11px] uppercase tracking-[0.2em] text-gold-500">
+                Chapter {step + 1} of {STEPS.length}
               </p>
-            ) : null
-          })()}
-        </div>
+              <h2
+                ref={headingRef}
+                tabIndex={-1}
+                className="font-fantasy text-xl sm:text-2xl text-parchment-200 mt-0.5"
+              >
+                {STEPS[step].title}
+              </h2>
+              <p className="text-parchment-500 text-xs sm:text-sm leading-relaxed">
+                {STEP_HINTS[step]}
+              </p>
+            </div>
 
-        {/* Abilities */}
-        <div>
-          <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
-            <p className="text-parchment-400 text-sm">
-              Assign your ability scores. Standard Array: 15, 14, 13, 12, 10, 8
-            </p>
+            {step === 0 && (
+              <IdentityStep
+                form={form}
+                update={update}
+                portrait={portrait}
+                onPortrait={setPortrait}
+                alignments={alignments}
+                errors={errors}
+              />
+            )}
+            {step === 1 && (
+              <CallingStep
+                form={form}
+                update={update}
+                backgrounds={backgrounds}
+                bgDetail={bgDetail}
+                bgLoading={bgLoading}
+                onQuickBuild={handleQuickBuild}
+                quickBuildNote={quickBuildNote}
+              />
+            )}
+            {step === 2 && (
+              <AbilitiesStep
+                form={form}
+                update={update}
+                onRecommend={applyRecommendedStats}
+                spent={spent}
+                overBudget={overBudget}
+                errors={errors}
+              />
+            )}
+            {step === 3 && (
+              <StoryStep
+                form={form}
+                update={update}
+                portrait={portrait}
+                alignments={alignments}
+                generating={generating}
+                genError={genError}
+                onGenerate={handleGenerateFlavor}
+                onEditStep={goTo}
+              />
+            )}
+          </div>
+
+          {/* Step navigation */}
+          <div className="mt-4 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => applyRecommendedStats(form.char_class)}
-              className="text-xs px-3 py-1.5 rounded-lg bg-arcane-700 text-arcane-100 hover:bg-arcane-600 transition-colors"
+              onClick={goBack}
+              disabled={step === 0 || loading}
+              className="btn-secondary"
             >
-              🎯 Recommend for {form.char_class}
+              ← Back
             </button>
+            {step < STEPS.length - 1 ? (
+              <button type="button" onClick={goNext} className="btn-primary">
+                Next →
+              </button>
+            ) : (
+              <button type="button" onClick={goCreate} disabled={loading} className="btn-primary">
+                {loading ? 'Creating…' : 'Create Hero ⚔️'}
+              </button>
+            )}
           </div>
-
-          {/* Point budget tracker */}
-          <div className={`flex items-center gap-2 text-sm mb-4 ${overBudget ? 'text-blood-400' : 'text-parchment-300'}`}>
-            <span>Total Points:</span>
-            <span className={`font-fantasy text-lg ${overBudget ? 'text-blood-400' : spent === STAT_BUDGET ? 'text-leaf-400' : 'text-parchment-200'}`}>
-              {spent}
-            </span>
-            <span className="text-parchment-500">/ {STAT_BUDGET}</span>
-            {spent === STAT_BUDGET && <span className="text-leaf-400 text-xs">✓ balanced</span>}
-            {overBudget && <span className="text-blood-400 text-xs font-semibold">⚠ over budget</span>}
-            {spent < STAT_BUDGET && <span className="text-parchment-500 text-xs">({STAT_BUDGET - spent} unused)</span>}
-          </div>
-
-          {abilityLabels.map(([label, key]) => (
-            <div key={key} className="flex items-center gap-2 sm:gap-4">
-              <span className="w-24 sm:w-32 text-parchment-300 font-semibold text-sm sm:text-base">{label}</span>
-              <input
-                type="range"
-                min={3}
-                max={20}
-                value={form[key] as number}
-                onChange={(e) => update(key, parseInt(e.target.value))}
-                className="flex-1"
-              />
-              <span className="w-10 text-center text-xl font-fantasy text-parchment-200">
-                {form[key] as number}
-              </span>
-              <span className="w-12 text-center text-sm text-parchment-400">
-                {Math.floor(((form[key] as number) - 10) / 2) >= 0 ? '+' : ''}
-                {Math.floor(((form[key] as number) - 10) / 2)}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        {/* Generate character flavor via DSPy */}
-        <div>
-          <button
-            className="btn-primary w-full"
-            onClick={handleGenerateFlavor}
-            disabled={generating}
-          >
-            {generating ? 'Generating...' : '✨ Generate Character'}
-          </button>
-          {genError && (
-            <p className="text-red-400 text-sm mt-2">{genError}</p>
+          {submitError && (
+            <p role="alert" className="text-blood-400 text-sm mt-3 text-center">{submitError}</p>
           )}
         </div>
 
-        {/* Generated / editable flavor */}
-        <div>
-          <label className="block text-parchment-300 mb-2 font-semibold">Backstory (Optional)</label>
-          <textarea
-            className="input-field w-full h-40 resize-none"
-            value={form.backstory}
-            onChange={(e) => update('backstory', e.target.value)}
-            placeholder="Where did your hero come from? What drives them? This will influence the campaign..."
-          />
-          <p className="text-parchment-500 text-xs mt-2">
-            The more detail you provide, the more personalized your adventure will be.
-          </p>
-        </div>
-        <div>
-          <label className="block text-parchment-300 mb-2 font-semibold">Personality Traits</label>
-          {form.personality_traits.length > 0 ? (
-            form.personality_traits.map((trait, i) => (
-              <input
-                key={i}
-                className="input-field w-full mb-2"
-                value={trait}
-                onChange={(e) => update('personality_traits', form.personality_traits.map((t, idx) => idx === i ? e.target.value : t))}
-                placeholder={`Personality trait ${i + 1}`}
-              />
-            ))
-          ) : (
-            <p className="text-parchment-500 text-xs">
-              Click "Generate Character" to populate, or write your own below.
-            </p>
-          )}
-        </div>
-        <div>
-          <label className="block text-parchment-300 mb-2 font-semibold">Ideal</label>
-          <input
-            className="input-field w-full"
-            value={form.ideal}
-            onChange={(e) => update('ideal', e.target.value)}
-            placeholder="A core ideal your character holds dear"
+        <div className="order-1 lg:order-2 lg:sticky lg:top-6">
+          <WizardSummary
+            form={form}
+            portrait={portrait}
+            alignments={alignments}
+            spent={spent}
+            overBudget={overBudget}
           />
         </div>
-        <div>
-          <label className="block text-parchment-300 mb-2 font-semibold">Bond</label>
-          <input
-            className="input-field w-full"
-            value={form.bond}
-            onChange={(e) => update('bond', e.target.value)}
-            placeholder="A bond linking your character to the world"
-          />
-        </div>
-        <div>
-          <label className="block text-parchment-300 mb-2 font-semibold">Flaw</label>
-          <input
-            className="input-field w-full"
-            value={form.flaw}
-            onChange={(e) => update('flaw', e.target.value)}
-            placeholder="A flaw or weakness"
-          />
-        </div>
-
-        <button
-          className="btn-primary w-full"
-          onClick={handleSubmit}
-          disabled={loading || !form.name || overBudget}
-        >
-          {loading ? 'Creating...' : 'Create Hero ⚔️'}
-        </button>
       </div>
     </div>
   )
