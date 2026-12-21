@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense, type ReactNode } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { getGameState, streamStartAdventure, streamPlayerAction, getCombatState, makeAttack, nextTurn, getWorldMap, travelToRegion, createSaveSlot, listSaveSlots, loadSaveSlot, deleteSaveSlot, getRestInfo, shortRest, longRest, getEquipmentCombatStats, getCharacterFeats, getTTSStatus, narrateLatest, cachedAudioUrl } from '../stores/api'
+import { getGameState, streamStartAdventure, streamPlayerAction, getCombatState, makeAttack, nextTurn, getWorldMap, travelToRegion, createSaveSlot, listSaveSlots, loadSaveSlot, deleteSaveSlot, getRestInfo, shortRest, longRest, getEquipmentCombatStats, getCharacterFeats, getTTSStatus, narrateLatest, cachedAudioUrl, getGameImages } from '../stores/api'
 import { useGameStore } from '../stores/gameStore'
-import type { StoryEntry, Attack, WorldMapData, SaveSlotSummary, RestInfo, CombatActionResult, EquipmentCombatStats, CharacterFeatsResponse, SkillCheckResolution, GameEvent } from '../types'
+import type { StoryEntry, Attack, WorldMapData, SaveSlotSummary, RestInfo, CombatActionResult, EquipmentCombatStats, CharacterFeatsResponse, SkillCheckResolution, GameEvent, GeneratedImage } from '../types'
 import SkillCheckResolutionCard from '../components/SkillCheckResolutionCard'
 import GameEventRenderer from '../components/GameEventRenderer'
 import { shouldCollapse } from '../utils/gameEvents'
@@ -91,7 +91,7 @@ function SidebarButton({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-all duration-150
+      className={`w-full flex items-center gap-2 px-3 py-2.5 min-h-[2.5rem] rounded-lg text-sm transition-all duration-150
         ${disabled
           ? 'opacity-40 cursor-not-allowed bg-parchment-900/40 text-parchment-500'
           : 'bg-parchment-900/40 text-parchment-200 hover:bg-blood-700/30 hover:text-parchment-50 hover:translate-x-1'
@@ -99,7 +99,7 @@ function SidebarButton({
         ${ring ? 'ring-1 ring-arcane-400/70' : ''}`}
     >
       <span className="text-base shrink-0">{icon}</span>
-      <span className="flex-1 text-left">{label}</span>
+      <span className="flex-1 text-left truncate">{label}</span>
       {badge && (
         <span className="text-xs font-fantasy bg-gold-600 text-parchment-900 rounded-full px-1.5 py-0.5 min-w-[1.25rem] text-center">
           {badge}
@@ -165,6 +165,13 @@ export default function GameView() {
   const [equipmentStats, setEquipmentStats] = useState<EquipmentCombatStats | null>(null)
   const [featStatus, setFeatStatus] = useState<CharacterFeatsResponse | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  // Load resilience: a failed game fetch must not trap the player on an
+  // endless "Loading…" screen. `loadAttempt` re-runs the load effect on retry.
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  // Latest cached scene illustration for this game (reused, never generated
+  // here) so the story view can show contextual artwork for free.
+  const [sceneImage, setSceneImage] = useState<GeneratedImage | null>(null)
   const storyEndRef = useRef<HTMLDivElement>(null)
 
   // Voice narration (TTS) auto-narration state. `ttsConfigured` is fetched
@@ -189,6 +196,7 @@ export default function GameView() {
     setGameState(null)
     setCombatState(null)
     setStarted(false)
+    setLoadError(null)
 
     const loadState = async () => {
       try {
@@ -196,10 +204,13 @@ export default function GameView() {
         if (ignore) return
         setGameState(state)
 
-        // Check for combat state
-        const combat = await getCombatState(gid)
-        if (ignore) return
-        setCombatState(combat)
+        // Combat state is optional: if it fails, still show the adventure.
+        try {
+          const combat = await getCombatState(gid)
+          if (!ignore) setCombatState(combat)
+        } catch {
+          /* no combat state available */
+        }
 
         if (state.story_log.length === 0 && !started) {
           handleStart()
@@ -208,13 +219,15 @@ export default function GameView() {
           setStory(state.story_log as StoryEntry[])
         }
       } catch {
-        setError('Failed to load game')
+        if (ignore) return
+        setLoadError('Failed to load this adventure. Check that the game server is running, then try again.')
       }
     }
 
     loadState()
     return () => { ignore = true }
-  }, [gid])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gid, loadAttempt])
 
   // Check whether voice narration (TTS) is configured once per game. This
   // gates auto-narration so we don't fire doomed requests when no TTS key is
@@ -225,6 +238,24 @@ export default function GameView() {
       .then((s) => setTTSConfigured(s.configured))
       .catch(() => { /* TTS optional */ })
   }, [gid])
+
+  // Contextual scene artwork: reuse images already cached for this game (a
+  // plain GET). Generation stays manual in the Image Studio so opening a game
+  // never triggers a paid image API call.
+  const refreshSceneArtwork = useCallback(async () => {
+    if (!gid) return
+    try {
+      const gallery = await getGameImages(gid)
+      const scenes = gallery.images.filter((img) => img.type === 'scene')
+      setSceneImage(scenes.length > 0 ? scenes[scenes.length - 1] : null)
+    } catch {
+      /* artwork is decorative; ignore failures */
+    }
+  }, [gid])
+
+  useEffect(() => {
+    refreshSceneArtwork()
+  }, [refreshSceneArtwork])
 
   // Auto-narrate the most recent DM narration: synthesize it server-side,
   // cache it, and play the resulting audio. Called after each new DM
@@ -421,8 +452,13 @@ export default function GameView() {
     }
   }
 
-  const isPlayerTurn = combatState?.encounter?.combatants.find(c => c.id === combatState.current_turn_id)?.side === 'player'
+  const currentTurnCombatant = combatState?.encounter?.combatants.find(c => c.id === combatState.current_turn_id)
+  const isPlayerTurn = currentTurnCombatant?.side === 'player'
   const inCombat = combatState?.in_combat && combatState?.is_active
+  // Initiative order for the combat strip: combatants sorted high → low.
+  const initiativeOrder = [...(combatState?.encounter?.combatants ?? [])].sort(
+    (a, b) => b.initiative - a.initiative,
+  )
 
   // Handle a combat action result (Grapple, Shove, Dodge, etc.): update the
   // story log and refresh combat state from the returned encounter.
@@ -604,8 +640,26 @@ export default function GameView() {
 
   if (!gameState) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-parchment-400 text-xl animate-pulse">Loading adventure...</div>
+      <div className="flex items-center justify-center min-h-screen p-4">
+        {loadError ? (
+          <div className="panel max-w-md w-full text-center animate-scale-in" role="alert">
+            <div className="text-5xl mb-3" aria-hidden="true">🕯️</div>
+            <h1 className="font-fantasy text-2xl text-parchment-200 mb-2">The trail goes cold</h1>
+            <p className="text-parchment-400 text-sm mb-5 break-words">{loadError}</p>
+            <div className="flex flex-col sm:flex-row gap-2 justify-center">
+              <button className="btn-primary" onClick={() => setLoadAttempt((n) => n + 1)}>
+                Try again
+              </button>
+              <Link to="/" className="btn-secondary text-center">
+                Return home
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="text-parchment-400 text-xl animate-pulse" role="status">
+            Loading adventure...
+          </div>
+        )}
       </div>
     )
   }
@@ -626,12 +680,16 @@ export default function GameView() {
             onClick={() => setSidebarOpen(false)}
           />
           {/* Sidebar panel */}
-          <aside className="absolute left-0 top-0 bottom-0 w-72 max-w-[85vw] bg-parchment-800 border-r border-parchment-700 overflow-y-auto z-50 animate-slide-up shadow-2xl">
+          <aside
+            className="absolute left-0 top-0 bottom-0 w-72 max-w-[85vw] bg-parchment-800 border-r border-parchment-700 overflow-y-auto z-50 animate-slide-up shadow-2xl"
+            aria-label="Game tools"
+          >
             <div className="sticky top-0 bg-parchment-800 border-b border-parchment-700 px-4 py-3 flex items-center justify-between">
               <span className="font-fantasy text-lg text-parchment-200">Character Sheet</span>
               <button
                 onClick={() => setSidebarOpen(false)}
-                className="text-parchment-400 hover:text-parchment-200 text-xl leading-none"
+                className="text-parchment-400 hover:text-parchment-200 text-xl leading-none p-1"
+                aria-label="Close tools"
               >
                 ✕
               </button>
@@ -648,13 +706,9 @@ export default function GameView() {
                 <SidebarButton icon="🗣️" label="Tongues" onClick={() => { setShowLanguages(true); setSidebarOpen(false) }} title="Languages" />
               </SidebarGroup>
 
-              {/* Magic */}
-              <SidebarGroup label="Magic">
+              {/* Magic & Gear */}
+              <SidebarGroup label="Magic & Gear">
                 <SidebarButton icon="🔮" label="Spells" onClick={() => { setShowSpells(true); setSidebarOpen(false) }} title="Spellbook" />
-              </SidebarGroup>
-
-              {/* Gear */}
-              <SidebarGroup label="Gear">
                 <SidebarButton icon="🎒" label="Inventory" onClick={() => { setShowInventory(true); setSidebarOpen(false) }} title="Inventory" />
                 <SidebarButton icon="🛍️" label="Shop" onClick={() => { setShowShop(true); setSidebarOpen(false) }} title="Shop" disabled={inCombat} />
               </SidebarGroup>
@@ -667,18 +721,18 @@ export default function GameView() {
                 <SidebarButton icon="🪤" label="Traps" onClick={() => { setShowTraps(true); setSidebarOpen(false) }} title="Traps & hazards" />
               </SidebarGroup>
 
-              {/* Environment */}
-              <SidebarGroup label="Environment">
+              {/* World */}
+              <SidebarGroup label="World">
                 <SidebarButton icon="🌤️" label="Scene" onClick={() => { setShowEnvironment(true); setSidebarOpen(false) }} title="Weather, lighting, terrain" />
                 <SidebarButton icon="🥵" label="Exhaustion" onClick={() => { setShowExhaustion(true); setSidebarOpen(false) }} title="Exhaustion" badge={(gameState.game_state?.exhaustion ?? 0) > 0 ? `${gameState.game_state.exhaustion}` : undefined} />
                 <SidebarButton icon="🍖" label="Survival" onClick={() => { setShowSurvival(true); setSidebarOpen(false) }} title="Food & water" />
+                <SidebarButton icon="🐎" label="Mounts" onClick={() => { setShowMounts(true); setSidebarOpen(false) }} title="Mounts & vehicles" />
               </SidebarGroup>
 
               {/* Social */}
               <SidebarGroup label="Social">
                 <SidebarButton icon="💬" label="Social" onClick={() => { setShowSocial(true); setSidebarOpen(false) }} title="Social interaction" />
                 <SidebarButton icon="⏳" label="Downtime" onClick={() => { setShowDowntime(true); setSidebarOpen(false) }} title="Downtime" />
-                <SidebarButton icon="🐎" label="Mounts" onClick={() => { setShowMounts(true); setSidebarOpen(false) }} title="Mounts & vehicles" />
               </SidebarGroup>
 
               {/* Media & Meta */}
@@ -700,52 +754,138 @@ export default function GameView() {
       {/* Main Story Panel */}
       <div className={`flex flex-col min-w-0 ${inCombat ? 'lg:flex-[2]' : 'flex-1'}`}>
         {/* Header */}
-        <div className="flex items-center justify-between mb-4 gap-2">
-          <Link to="/" className="text-parchment-400 hover:text-parchment-200 text-sm shrink-0">
+        <header className="flex items-center justify-between mb-3 gap-2">
+          <Link to="/" className="text-parchment-400 hover:text-parchment-200 text-sm shrink-0 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-arcane-400 px-1 -ml-1">
             ← Leave
           </Link>
-          <h1 className="font-fantasy text-lg sm:text-xl text-parchment-300 text-center flex-1 min-w-0 truncate">
+          <h1 className="font-fantasy text-base sm:text-xl text-parchment-300 text-center flex-1 min-w-0 truncate">
             {gameState.world.name}
           </h1>
           <button
-            className="btn-primary text-sm px-3 py-1.5 shrink-0"
+            className="btn-primary text-xs sm:text-sm px-2.5 sm:px-3 py-1.5 shrink-0"
             onClick={() => setSidebarOpen((v) => !v)}
-            title="Open character sheet & panels"
+            title="Open character sheet & tools"
+            aria-expanded={sidebarOpen}
           >
-            📋 <span className="hidden sm:inline">Sheets</span>
+            📋 Sheets
           </button>
+        </header>
+
+        {/* Compact status strip: HP · location · quests · act · XP. The full
+            sheet lives in the sidebar, but these essentials stay readable
+            beside the story (and above the fold on mobile, where the sidebar
+            stacks below the log). */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-3 text-xs" aria-label="Adventure status">
+          <div className="flex items-center gap-1.5 bg-parchment-800/80 border border-parchment-700 rounded-full pl-2 pr-2.5 py-1 shrink-0" title="Hit points">
+            <span className="text-blood-400" aria-hidden="true">❤</span>
+            <div className="w-10 sm:w-14 h-1.5 bg-parchment-900 rounded-full overflow-hidden">
+              <div
+                className={`h-full ${hpColor((gameState.character.hp / gameState.character.max_hp) * 100)} transition-all duration-500 ease-out`}
+                style={{ width: `${Math.max(0, Math.min(100, (gameState.character.hp / gameState.character.max_hp) * 100))}%` }}
+              />
+            </div>
+            <span className="text-parchment-200 font-semibold tabular-nums">
+              {gameState.character.hp}/{gameState.character.max_hp}
+            </span>
+          </div>
+          <div className="flex items-center gap-1 min-w-0 max-w-[12rem] sm:max-w-xs bg-parchment-800/80 border border-parchment-700 rounded-full px-2.5 py-1 text-parchment-300" title={gameState.game_state?.location || 'Unknown'}>
+            <span className="shrink-0" aria-hidden="true">📍</span>
+            <span className="truncate">{gameState.game_state?.location || 'Unknown'}</span>
+          </div>
+          <button
+            onClick={() => setShowQuests(true)}
+            className="flex items-center gap-1 bg-parchment-800/80 hover:bg-parchment-700/80 border border-parchment-700 rounded-full px-2.5 py-1 text-parchment-300 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-arcane-400"
+            title="Open the quest log"
+          >
+            <span aria-hidden="true">📜</span>
+            {(gameState.game_state?.active_quests?.length ?? 0) > 0
+              ? `${gameState.game_state.active_quests.length} quest${gameState.game_state.active_quests.length === 1 ? '' : 's'}`
+              : 'Quests'}
+          </button>
+          <span className="bg-arcane-700/50 text-arcane-300 border border-arcane-600/40 rounded-full px-2.5 py-1 font-semibold shrink-0">Act {gameState.current_act}</span>
+          <span className="text-gold-400 font-semibold shrink-0">✦ {gameState.xp} XP</span>
         </div>
 
+        {/* Dismissible error banner (visible in and out of combat). */}
+        {error && (
+          <div
+            role="alert"
+            className="mb-3 flex items-start justify-between gap-2 rounded-lg border border-blood-700 bg-blood-900/40 px-3 py-2 text-sm text-blood-200 animate-slide-up"
+          >
+            <span className="min-w-0 break-words">{error}</span>
+            <button
+              onClick={() => setError(null)}
+              aria-label="Dismiss error"
+              className="shrink-0 text-blood-300 hover:text-parchment-200 leading-none"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* Contextual scene artwork — reuses the latest cached illustration
+            for this game (no generation on load). Opens the Image Studio. */}
+        {sceneImage && (
+          <button
+            onClick={() => setShowImages(true)}
+            className="group relative w-full h-24 sm:h-32 rounded-lg overflow-hidden border border-parchment-700 mb-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-arcane-400"
+            title="Open the Image Studio"
+          >
+            <img
+              src={sceneImage.url}
+              alt={sceneImage.label}
+              loading="lazy"
+              className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity duration-300"
+            />
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-3 py-1.5">
+              <span className="block text-xs text-parchment-200 truncate">🏛️ {sceneImage.label}</span>
+            </div>
+          </button>
+        )}
+
         {/* Story Log */}
-        <div className="panel flex-1 overflow-y-auto overflow-x-hidden mb-4 min-h-[400px] max-h-[60vh]">
+        <div
+          className="panel p-3 sm:p-6 flex-1 overflow-y-auto overflow-x-hidden mb-4 min-h-[45vh] max-h-[65vh] lg:max-h-[calc(100vh-14rem)]"
+          role="log"
+          aria-live="polite"
+          aria-label="Adventure log"
+        >
           <div className="space-y-4">
             {story.map((entry, i) => (
-              <div
-                key={i}
-                className={`rounded-lg p-4 animate-slide-up ${
+              <article
+                key={`${entry.timestamp}-${i}`}
+                className={`rounded-lg p-3 sm:p-4 animate-slide-up ${
                   entry.role === 'dm'
                     ? 'bg-parchment-900/60 border-l-4 border-arcane-500'
                     : entry.role === 'system'
                     ? 'bg-parchment-900/60 border-l-4 border-amber-500'
-                    : 'bg-blood-700/30 border-l-4 border-blood-500 ml-8'
+                    : 'bg-blood-700/30 border-l-4 border-blood-500 ml-4 sm:ml-8'
                 }`}
               >
-                <div className="text-xs text-parchment-500 mb-1 font-semibold uppercase">
+                <div className="text-xs text-parchment-500 mb-1 font-semibold uppercase tracking-wide">
                   {entry.role === 'dm' ? '🗡️ Dungeon Master' : entry.role === 'system' ? '⚙️ System' : '🧑 Player'}
                 </div>
-                <div className="text-parchment-200 whitespace-pre-wrap break-words leading-relaxed">
+                <div
+                  className={`whitespace-pre-wrap break-words text-parchment-100 ${
+                    entry.role === 'dm'
+                      ? 'text-[15px] sm:text-base lg:text-[17px] leading-7 lg:leading-8'
+                      : entry.role === 'system'
+                      ? 'text-sm leading-6 text-parchment-300'
+                      : 'text-sm sm:text-base leading-6'
+                  }`}
+                >
                   {entry.content}
                 </div>
-              </div>
+              </article>
             ))}
             {/* Live-streaming DM narration */}
             {streamingText && (
-              <div className="rounded-lg p-4 bg-parchment-900/60 border-l-4 border-arcane-500">
-                <div className="text-xs text-parchment-500 mb-1 font-semibold uppercase">
+              <div className="rounded-lg p-3 sm:p-4 bg-parchment-900/60 border-l-4 border-arcane-500">
+                <div className="text-xs text-parchment-500 mb-1 font-semibold uppercase tracking-wide">
                   🗡️ Dungeon Master
                   <span className="ml-2 text-arcane-400 animate-pulse">typing...</span>
                 </div>
-                <div className="text-parchment-200 whitespace-pre-wrap break-words leading-relaxed">
+                <div className="text-parchment-100 text-[15px] sm:text-base lg:text-[17px] leading-7 lg:leading-8 whitespace-pre-wrap break-words">
                   {streamingText}
                   <span className="inline-block w-2 h-4 ml-0.5 bg-arcane-400 animate-pulse align-middle" />
                 </div>
@@ -754,6 +894,11 @@ export default function GameView() {
             {loading && !streamingText && (
               <div className="text-parchment-400 animate-pulse text-center py-4">
                 🎲 The DM considers your actions...
+              </div>
+            )}
+            {story.length === 0 && !streamingText && !loading && (
+              <div className="text-parchment-500 text-sm text-center py-4">
+                The page is blank. Describe what you do to begin.
               </div>
             )}
             {/* Structured skill-check resolution (game-event card) — shows the
@@ -795,24 +940,29 @@ export default function GameView() {
           </div>
         </div>
 
-        {/* Action Input - Disabled during combat */}
+        {/* Action composer — sticky so it stays reachable while reading or
+            scrolling the sheet on small screens. Replaced by the combat strip
+            during combat. */}
         {!inCombat && (
-          <div className="panel">
-            {error && (
-              <div className="text-blood-500 text-sm mb-2">{error}</div>
-            )}
-            <div className="flex gap-2">
+          <form
+            className="panel p-3 sm:p-6 sticky bottom-2 z-20 bg-parchment-800/95 backdrop-blur border-parchment-600/60"
+            onSubmit={(e) => { e.preventDefault(); handleAction() }}
+            aria-label="Take an action"
+          >
+            <label htmlFor="action-input" className="sr-only">What do you do?</label>
+            <div className="flex items-stretch gap-2">
               <input
-                className="input-field flex-1"
+                id="action-input"
+                className="input-field flex-1 min-w-0 text-sm sm:text-base"
                 value={actionInput}
                 onChange={(e) => setActionInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleAction()}
-                placeholder="What do you do? (e.g., 'I examine the door', 'I attack the goblin', 'I talk to the innkeeper')"
+                placeholder="What do you do? (e.g., 'I examine the door')"
                 disabled={loading}
+                autoComplete="off"
               />
               <button
-                className="btn-primary px-8"
-                onClick={handleAction}
+                type="submit"
+                className="btn-primary px-3 sm:px-6 shrink-0 text-sm sm:text-base"
                 disabled={loading || !actionInput.trim()}
               >
                 Act
@@ -825,10 +975,11 @@ export default function GameView() {
                 <>
                   {actionSuggestions.slice(0, 6).map((suggestion, idx) => (
                     <button
+                      type="button"
                       key={`ai-${idx}`}
                       onClick={() => { setActionInput(suggestion); setActionSuggestions([]) }}
-                      className="text-xs bg-arcane-700 hover:bg-arcane-600 text-arcane-100 px-3 py-1 rounded-full transition-all duration-200 hover:-translate-y-0.5 active:scale-95 border border-arcane-500/50"
-                      title="AI-suggested action"
+                      className="text-xs bg-arcane-700 hover:bg-arcane-600 text-arcane-100 px-3 py-1 rounded-full transition-all duration-200 hover:-translate-y-0.5 active:scale-95 border border-arcane-500/50 max-w-full truncate"
+                      title={`AI-suggested action: ${suggestion}`}
                     >
                       ✨ {suggestion}
                     </button>
@@ -838,6 +989,7 @@ export default function GameView() {
               {/* Static fallback suggestions (shown when no AI suggestions available) */}
               {actionSuggestions.length === 0 && ['Look around', 'Check inventory', 'Check my stats'].map((q) => (
                 <button
+                  type="button"
                   key={q}
                   onClick={() => setActionInput(q)}
                   className="text-xs bg-parchment-700 hover:bg-parchment-600 text-parchment-300 px-3 py-1 rounded-full transition-all duration-200 hover:-translate-y-0.5 active:scale-95"
@@ -846,32 +998,72 @@ export default function GameView() {
                 </button>
               ))}
             </div>
-          </div>
+          </form>
         )}
 
-        {/* Combat indicator */}
+        {/* Combat strip: initiative order and your actions are distinct zones. */}
         {inCombat && (
-          <div className="panel bg-blood-900/30 border border-blood-500 animate-scale-in">
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-center text-parchment-200 font-semibold animate-glow-pulse flex-1">
-                ⚔️ COMBAT IN PROGRESS ⚔️
-              </div>
+          <section
+            className="panel p-3 sm:p-4 sticky bottom-2 z-20 bg-blood-900/40 backdrop-blur border-blood-500 animate-scale-in"
+            aria-label="Combat status"
+          >
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h2 className="font-fantasy text-sm sm:text-base text-parchment-100 min-w-0 truncate">
+                ⚔️ Combat
+              </h2>
+              <span className="text-xs text-parchment-400 shrink-0">
+                Round {combatState?.round ?? combatState?.encounter?.round_number ?? 1}
+              </span>
+            </div>
+            {initiativeOrder.length > 0 && (
+              <ol className="flex gap-1.5 overflow-x-auto pb-1" aria-label="Initiative order">
+                {initiativeOrder.map((c) => {
+                  const isCurrent = c.id === combatState?.current_turn_id
+                  const down = c.current_hp <= 0
+                  return (
+                    <li
+                      key={c.id}
+                      aria-current={isCurrent ? 'true' : undefined}
+                      className={`shrink-0 rounded-md border px-2 py-1 text-xs ${
+                        isCurrent
+                          ? 'border-gold-500 bg-gold-900/30 text-gold-300'
+                          : c.side === 'player'
+                          ? 'border-arcane-600/60 bg-arcane-900/30 text-arcane-200'
+                          : 'border-parchment-700 bg-parchment-900/50 text-parchment-300'
+                      } ${down ? 'opacity-40 line-through' : ''}`}
+                    >
+                      <span aria-hidden="true">{c.side === 'player' ? '🧑' : '👹'}</span>{' '}
+                      <span className="font-medium">{c.name}</span>
+                      <span className="ml-1 text-parchment-500 tabular-nums">{c.initiative}</span>
+                    </li>
+                  )
+                })}
+              </ol>
+            )}
+            <div className="flex items-center justify-between gap-2 mt-2">
+              <p className="text-xs text-parchment-400 min-w-0 truncate">
+                {isPlayerTurn
+                  ? 'Your turn'
+                  : currentTurnCombatant
+                  ? `${currentTurnCombatant.name}'s turn`
+                  : 'Preparing the encounter…'}
+              </p>
               {isPlayerTurn && combatState?.encounter && (
                 <button
                   className="btn-primary text-sm px-3 py-1.5 shrink-0"
                   onClick={() => setShowActions(true)}
                   title="Grapple, Shove, Dodge, Dash, Disengage, Help, and more"
                 >
-                  🎯 <span className="hidden sm:inline">Actions</span>
+                  🎯 Actions
                 </button>
               )}
             </div>
-          </div>
+          </section>
         )}
       </div>
 
       {/* Right Sidebar */}
-      <div className="lg:w-80 space-y-4">
+      <div className="w-full lg:w-80 lg:shrink-0 space-y-4">
         {/* Character Info */}
         <div className="panel">
           <h2 className="font-fantasy text-lg text-parchment-200 mb-3">
@@ -890,10 +1082,10 @@ export default function GameView() {
           {/* HP Bar */}
           <div className="mb-3">
             <div className="flex justify-between text-xs text-parchment-400 mb-1">
-              <span>Health</span>
-              <span>{gameState.character.hp} / {gameState.character.max_hp}</span>
+              <span>❤ Health</span>
+              <span className="tabular-nums">{gameState.character.hp} / {gameState.character.max_hp}</span>
             </div>
-            <div className="h-3 bg-parchment-900 rounded-full overflow-hidden">
+            <div className="h-2 bg-parchment-900 rounded-full overflow-hidden">
               <div
                 className={`h-full ${hpColor((gameState.character.hp / gameState.character.max_hp) * 100)} transition-all duration-500 ease-out`}
                 style={{ width: `${Math.max(0, Math.min(100, (gameState.character.hp / gameState.character.max_hp) * 100))}%` }}
@@ -958,10 +1150,20 @@ export default function GameView() {
             )
           })()}
 
-          {/* Location */}
-          <div className="text-sm">
-            <span className="text-parchment-500">Location: </span>
-            <span className="text-parchment-300">{gameState.game_state?.location || 'Unknown'}</span>
+          {/* Location & quests (compact) */}
+          <div className="flex flex-wrap items-center gap-1.5 text-sm">
+            <span className="inline-flex items-center gap-1 min-w-0 max-w-full bg-parchment-900/40 border border-parchment-800/60 rounded-md px-2 py-1 text-parchment-300" title={gameState.game_state?.location || 'Unknown'}>
+              <span aria-hidden="true">📍</span>
+              <span className="truncate">{gameState.game_state?.location || 'Unknown'}</span>
+            </span>
+            <button
+              onClick={() => setShowQuests(true)}
+              className="inline-flex items-center gap-1 bg-parchment-900/40 hover:bg-parchment-900/70 border border-parchment-800/60 rounded-md px-2 py-1 text-xs text-parchment-300 transition-colors"
+              title="Open the quest log"
+            >
+              <span aria-hidden="true">📜</span>
+              {gameState.game_state?.active_quests?.length ?? 0} active
+            </button>
           </div>
 
           {/* Act & XP */}
@@ -1069,6 +1271,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🗺️ World Map</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowMap(false)}
                 disabled={mapLoading}
               >
@@ -1105,6 +1308,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">💾 Save & Load</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowSaves(false)}
                 disabled={saveBusy}
               >
@@ -1115,7 +1319,7 @@ export default function GameView() {
             {/* Create new save */}
             <div className="flex gap-2 mb-4">
               <input
-                className="input-field flex-1"
+                className="input-field flex-1 min-w-0"
                 value={newSaveName}
                 onChange={(e) => setNewSaveName(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleCreateSave()}
@@ -1188,6 +1392,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">💤 Rest</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowRest(false)}
                 disabled={restBusy}
               >
@@ -1269,6 +1474,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">📜 Skills</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowSkills(false)}
               >
                 ×
@@ -1295,6 +1501,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🛡️ Saving Throws</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowSavingThrows(false)}
               >
                 ×
@@ -1327,6 +1534,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🎭 Origin</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => {
                   setShowBackground(false)
                   refreshEquipmentStats()
@@ -1363,6 +1571,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">⚖️ Alignment</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowAlignment(false)}
               >
                 ×
@@ -1396,6 +1605,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🗣️ Languages</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowLanguages(false)}
               >
                 ×
@@ -1429,6 +1639,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🌤️ Scene &amp; Weather</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowEnvironment(false)}
               >
                 ×
@@ -1462,6 +1673,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🛍️ Market</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowShop(false)}
               >
                 ×
@@ -1491,6 +1703,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🎒 Inventory</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => {
                   setShowInventory(false)
                   refreshEquipmentStats()
@@ -1526,6 +1739,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🔮 Spellbook</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowSpells(false)}
               >
                 ×
@@ -1559,6 +1773,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🏆 Feats &amp; Abilities</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowFeats(false)}
               >
                 ×
@@ -1596,6 +1811,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">⚔️ Subclass &amp; Features</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowSubclass(false)}
               >
                 ×
@@ -1628,6 +1844,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🥵 Exhaustion</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowExhaustion(false)}
               >
                 ×
@@ -1664,6 +1881,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🍖 Survival</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowSurvival(false)}
               >
                 ×
@@ -1700,6 +1918,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🪤 Traps & Hazards</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowTraps(false)}
               >
                 ×
@@ -1736,6 +1955,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">💬 Social Interaction</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowSocial(false)}
               >
                 ×
@@ -1769,6 +1989,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">⏳ Downtime</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowDowntime(false)}
               >
                 ×
@@ -1803,6 +2024,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🐎 Mounts &amp; Vehicles</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowMounts(false)}
               >
                 ×
@@ -1839,6 +2061,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🖼️ Image Studio</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowImages(false)}
               >
                 ×
@@ -1851,6 +2074,8 @@ export default function GameView() {
                 onChanged={async () => {
                   const state = await getGameState(gameState.game_id)
                   setGameState(state)
+                  // New artwork may have been cached; refresh the story banner.
+                  await refreshSceneArtwork()
                 }}
               />
             </Suspense>
@@ -1872,6 +2097,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🔊 Voice Narration</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowVoice(false)}
               >
                 ×
@@ -1905,6 +2131,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">🐉 Legendary &amp; Lair Actions</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowLegendary(false)}
               >
                 ×
@@ -1939,6 +2166,7 @@ export default function GameView() {
               <h2 className="font-fantasy text-2xl text-parchment-200">📜 Quest Log</h2>
               <button
                 className="text-parchment-400 hover:text-parchment-200 text-2xl leading-none"
+                aria-label="Close"
                 onClick={() => setShowQuests(false)}
               >
                 ×
