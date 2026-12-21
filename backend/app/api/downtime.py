@@ -67,16 +67,11 @@ def _persist(save: GameSave, game_state: dict, db: Session) -> None:
 
 
 def _log(save: GameSave, content: str) -> None:
-    try:
-        story_log = json.loads(save.story_log)
-    except (json.JSONDecodeError, TypeError):
-        story_log = []
-    story_log.append({
+    save.append_story({
         "role": "system",
         "content": content,
         "timestamp": utcnow().isoformat(),
     })
-    save.story_log = json.dumps(story_log)
 
 
 # --------------------------------------------------------------------------- #

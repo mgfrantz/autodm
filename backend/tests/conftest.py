@@ -59,6 +59,7 @@ def mock_game_llm_calls():
     """
     ctx_mgr = MagicMock()
     ctx_mgr.build_context.return_value = "Recent events."
+    ctx_mgr.saved_context.return_value = "Recent events."
     ctx_mgr.should_summarize.return_value = False
 
     # Mock modules that return safe default predictions.

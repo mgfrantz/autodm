@@ -124,3 +124,21 @@ dnd-llm-game/
 ├── DESIGN.md
 └── AGENTS.md
 ```
+
+## Story persistence and replay
+
+Each game appends its events to `story_entries`, indexed by game and entry ID.
+The original JSON payload preserves timestamps, tool arguments, and results.
+Role and content are separate projections for prompt and media queries.
+Streaming writes both entries in the same transaction as the conditional
+character and game updates. Periodic summaries fetch text through the
+committed turn boundary. Ordinary prompts fetch a recent window and up to
+eight older candidates per relevant slot. Substring matching can still scan
+older text within the game.
+
+Startup migrates legacy arrays transactionally and retains malformed data
+for repair. Back up SQLite before upgrading. Older application versions
+cannot read migrated history. Full state and save slots retain the JSON
+array format. Restoring a slot replaces its entries, so restart pagination
+after a restore. Use `GET /api/game/{game_id}/story?after=0&limit=50`
+and pass the returned `next_cursor` as `after` until it is null.

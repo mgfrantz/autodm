@@ -12,7 +12,7 @@ Summarization is mediated by DSPy (``StorySummaryModule``).
 import asyncio
 import logging
 import re
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, replace
 from app.utils.time_utils import utcnow
 from typing import Any, Optional
 
@@ -216,6 +216,17 @@ class ContextManager:
             summary_created_at=now,
         )
     
+    def saved_context(self, save, count, summary, action):
+        """Retrieve a bounded window and translate the absolute summary cursor."""
+        if summary and summary.entries_summarized > count:
+            summary = None
+        covered = summary.entries_summarized if summary else 0
+        keep = max(self.keep_raw_entries, min(count - covered, self.summary_threshold))
+        entries = save.prompt_entries(_extract_keywords(action), keep, self.max_relevant_entries * 8)
+        if summary:
+            summary = replace(summary, entries_summarized=max(0, covered - count + len(entries)))
+        return self.build_context(entries, summary, max_recent_entries=keep, player_action=action)
+
     def build_context(
         self,
         story_log: list[dict],

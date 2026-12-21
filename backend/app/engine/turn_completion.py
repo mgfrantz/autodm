@@ -32,14 +32,17 @@ async def complete_turn(game_id, session_factory, analyze, context, turn_id=None
                     return _result(state, save.current_act)
                 turn_id = turn["id"]
                 version = save.updated_at
-                log = json.loads(save.story_log)[:turn["end"]]
+                end = turn["end"]
+                narration = save.story_text(end=end, start=end - 1)[0]["content"]
                 summary_data = json.loads(save.story_summary or "null")
                 act = save.current_act
 
             summary = StorySummary.from_dict(summary_data) if summary_data else None
-            state, suggestions = await analyze(log[-1]["content"], state)
+            state, suggestions = await analyze(narration, state)
             changes = {}
-            if context.should_summarize(log, summary):
+            if context.should_summarize(range(end), summary):
+                with session_factory() as db:
+                    log = db.get(GameSave, game_id).story_text(end=end)
                 try:
                     updated = await context.summarize_story(log, summary)
                     if updated and updated.summary:

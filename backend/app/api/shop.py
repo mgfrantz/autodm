@@ -86,16 +86,11 @@ def _game_state(save: GameSave) -> dict:
 
 def _log(save: GameSave, role: str, content: str) -> None:
     """Append a narration entry to the game's story log."""
-    try:
-        story_log = json.loads(save.story_log)
-    except (json.JSONDecodeError, TypeError):
-        story_log = []
-    story_log.append({
+    save.append_story({
         "role": role,
         "content": content,
         "timestamp": utcnow().isoformat(),
     })
-    save.story_log = json.dumps(story_log)
 
 
 def _get_merchants_state(state: dict) -> dict:

@@ -7,7 +7,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -24,7 +24,7 @@ from app.engine.action_registry import validate_actions
 from app.engine.action_router import route_action
 from app.utils.time_utils import utcnow
 from app.models.database import get_db, get_session_factory
-from app.models.models import GameSave, Character, World
+from app.models.models import GameSave, Character, World, StoryEntry
 from app.llm.action_planner import get_action_planner_module
 from app.llm.dspy_config import ensure_dspy_configured
 from app.llm.dspy_modules import (
@@ -1680,9 +1680,7 @@ End with 2-3 clear choices for the player.
     game_state, action_suggestions = await _apply_turn_updates(narration, game_state)
 
     # Save to story log
-    story_log = json.loads(save.story_log)
-    story_log.append({"role": "dm", "content": narration, "timestamp": utcnow().isoformat()})
-    save.story_log = json.dumps(story_log)
+    save.append_story({"role": "dm", "content": narration, "timestamp": utcnow().isoformat()})
     save.game_state = json.dumps(game_state)
     db.commit()
 
@@ -1882,13 +1880,11 @@ End with 2-3 clear choices for the player.
                 game_state = json.loads(save.game_state)
                 game_state, action_suggestions = await _apply_turn_updates(narration, game_state)
 
-                story_log = json.loads(save.story_log)
-                story_log.append({
+                save.append_story({
                     "role": "dm",
                     "content": narration,
                     "timestamp": utcnow().isoformat(),
                 })
-                save.story_log = json.dumps(story_log)
                 save.game_state = json.dumps(game_state)
                 db.commit()
         finally:
@@ -1926,7 +1922,7 @@ async def player_action(game_id: int, action: PlayerAction, db: Session = Depend
     character = save.character
     world = save.world
     game_state = json.loads(save.game_state)
-    story_log = json.loads(save.story_log)
+    story_count = save.story_query().count()
     
     # Context management
     context_manager = get_context_manager()
@@ -1938,10 +1934,7 @@ async def player_action(game_id: int, action: PlayerAction, db: Session = Depend
         summary = StorySummary.from_dict(summary_data)
     
     # Build context using context manager
-    recent_context = context_manager.build_context(
-        story_log=story_log,
-        summary=summary, player_action=action.action,
-    )
+    recent_context = context_manager.saved_context(save, story_count, summary, action.action)
     
     base_context = f"""\
 Character: {character.name} (Level {character.level} {character.race} {character.char_class})
@@ -1987,17 +1980,18 @@ Boss: {_boss_for_dm(game_state)}
     game_state.pop("_turn", None)
 
     # Log the exchange
+    story_log = []
     story_log.append({"role": "player", "content": action.action, "timestamp": utcnow().isoformat()})
     story_log.append({"role": "dm", "content": narration, "timestamp": utcnow().isoformat()})
     story_log[-1]["mechanics"] = {"actions": game_actions, "events": [e.to_dict() for e in game_events]}
-    save.story_log = json.dumps(story_log)
+    save.append_story(*story_log)
     save.game_state = json.dumps(game_state)
     save.updated_at = utcnow()
 
     # Check if we need to summarize
-    if context_manager.should_summarize(story_log, summary):
+    if context_manager.should_summarize(range(story_count + 2), summary):
         try:
-            new_summary = await context_manager.summarize_story(story_log, summary)
+            new_summary = await context_manager.summarize_story(save.story_text(), summary)
         except RuntimeError:
             logger.warning("Deferring failed summary for game %s", game_id)
         else:
@@ -2035,7 +2029,7 @@ async def player_action_stream(game_id: int, action: PlayerAction, session_facto
             raise HTTPException(status_code=404, detail="Game not found")
         character = save.character
         game_state = json.loads(save.game_state)
-        story_log = json.loads(save.story_log)
+        story_count = save.story_query().count()
         
         # Context management
         context_manager = get_context_manager()
@@ -2047,10 +2041,7 @@ async def player_action_stream(game_id: int, action: PlayerAction, session_facto
             summary = StorySummary.from_dict(summary_data)
         
         # Build context using context manager
-        recent_context = context_manager.build_context(
-            story_log=story_log,
-            summary=summary, player_action=action.action,
-        )
+        recent_context = context_manager.saved_context(save, story_count, summary, action.action)
         
         base_context = f"""\
 Character: {character.name} (Level {character.level} {character.race} {character.char_class})
@@ -2150,14 +2141,14 @@ Boss: {_boss_for_dm(game_state)}
 
         # The analysis marker is durable even if the browser disconnects.
         game_state = gs
-        game_state["_turn"] = {"id": turn_id, "pending": True, "end": len(story_log) + 2}
+        game_state["_turn"] = {"id": turn_id, "pending": True, "end": story_count + 2}
         now = utcnow().isoformat()
-        log = story_log + [
+        log = [
             {"role": "player", "content": action.action, "timestamp": now},
             {"role": "dm", "content": narration, "timestamp": now,
              "mechanics": {"actions": game_actions, "events": [e.to_dict() for e in game_events]}},
         ]
-        changes = {"story_log": json.dumps(log), "game_state": json.dumps(game_state)}
+        changes = {"game_state": json.dumps(game_state)}
         # Compare and write in one statement so a slower turn cannot overwrite
         # a newer save. Roll back both writes if character state also changed.
         character_changes = {
@@ -2174,6 +2165,7 @@ Boss: {_boss_for_dm(game_state)}
                     id=stored_character.id, **character_before
                 ).update(character_changes, synchronize_session=False)
             if saved:
+                db.get(GameSave, game_id).append_story(*log)
                 db.commit()
 
         if not saved:
@@ -2254,6 +2246,18 @@ def _save_is_orphaned(save: GameSave) -> bool:
     unplayable and either skip or explicitly error on them.
     """
     return save.character is None or save.world is None
+
+
+@router.get("/{game_id}/story")
+def story_page(game_id: int, after: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
+               db: Session = Depends(get_db)):
+    """Replay entries after an opaque row cursor, including tool results."""
+    save = db.get(GameSave, game_id)
+    if not save:
+        raise HTTPException(status_code=404, detail="Game not found")
+    rows = save.story_query().filter(StoryEntry.id > after).order_by(StoryEntry.id).limit(limit + 1).all()
+    return {"entries": [json.loads(row.payload) for row in rows[:limit]],
+            "next_cursor": rows[limit - 1].id if len(rows) > limit else None}
 
 
 @router.get("/{game_id}/state")
