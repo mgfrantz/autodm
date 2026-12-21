@@ -34,6 +34,9 @@ router = APIRouter()
 MUTABLE_CHARACTER_FIELDS = (
     "level",
     "xp",
+    "classes",
+    "alignment",
+    "hit_dice_used",
     "asi_used",
     "gold",
     "feats",
@@ -57,6 +60,12 @@ MUTABLE_CHARACTER_FIELDS = (
 )
 
 
+JSON_OBJECT_FIELDS = {"classes", "spells", "subclass"}
+JSON_FIELDS = JSON_OBJECT_FIELDS | {
+    "inventory", "feats", "skill_proficiencies", "skill_expertise", "tool_proficiencies", "languages",
+}
+
+
 class CreateSaveRequest(BaseModel):
     """Request body for creating a named save snapshot."""
     slot_name: str
@@ -71,11 +80,11 @@ def capture_character_snapshot(character: Character) -> dict:
     snapshot: dict = {}
     for field in MUTABLE_CHARACTER_FIELDS:
         value = getattr(character, field)
-        if field in ("inventory", "spells", "feats", "subclass", "skill_proficiencies", "skill_expertise", "tool_proficiencies", "languages"):
+        if field in JSON_FIELDS:
             try:
-                value = json.loads(value) if value else ([] if field != "spells" and field != "subclass" else {})
+                value = json.loads(value) if value else ({} if field in JSON_OBJECT_FIELDS else [])
             except (TypeError, json.JSONDecodeError):
-                value = [] if field != "spells" and field != "subclass" else {}
+                value = {} if field in JSON_OBJECT_FIELDS else []
         snapshot[field] = value
     return snapshot
 
@@ -90,7 +99,7 @@ def apply_character_snapshot(character: Character, snapshot: dict) -> None:
         if field not in snapshot:
             continue
         value = snapshot[field]
-        if field in ("inventory", "spells", "feats", "subclass", "skill_proficiencies", "skill_expertise", "tool_proficiencies", "languages"):
+        if field in JSON_FIELDS:
             value = json.dumps(value)
         setattr(character, field, value)
 
