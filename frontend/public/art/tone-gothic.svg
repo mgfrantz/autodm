@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160" viewBox="0 0 400 160" role="img" aria-label="Gothic horror: a manor window glowing through cold fog">
+  <defs>
+    <linearGradient id="gSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#101820"/>
+      <stop offset="0.6" stop-color="#26323b"/>
+      <stop offset="1" stop-color="#5c6b6a"/>
+    </linearGradient>
+    <linearGradient id="gFog" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c9d2cf" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#c9d2cf" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#c9d2cf" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="160" fill="url(#gSky)"/>
+  <circle cx="110" cy="44" r="26" fill="#dfe6e0" opacity="0.22"/>
+  <circle cx="110" cy="44" r="14" fill="#dfe6e0" opacity="0.5"/>
+  <path fill="#1c2529" d="M0,128 L0,112 L60,96 L120,116 L180,98 L240,118 L300,100 L360,118 L400,106 L400,128 Z"/>
+  <g fill="#141a1d">
+    <path d="M236,136 L236,68 L252,68 L252,48 L268,48 L268,68 L284,68 L284,136 Z"/>
+    <path d="M268,48 L268,34 L292,40 L268,46 Z"/>
+    <path d="M216,136 L216,92 L236,92 L236,136 Z"/>
+    <path d="M284,136 L284,84 L306,84 L306,136 Z"/>
+  </g>
+  <rect x="258" y="72" width="10" height="14" fill="#ffcf80" opacity="0.9"/>
+  <g fill="#141a1d">
+    <path d="M170,136 L170,112 L176,112 L176,102 L182,102 L182,112 L188,112 L188,136 Z"/>
+  </g>
+  <g stroke="#141a1d" stroke-width="3" fill="none" stroke-linecap="round">
+    <path d="M330,136 L330,86 M330,110 L316,96 M330,100 L346,88 M322,92 L318,76"/>
+    <path d="M62,136 L62,104 M62,120 L50,110 M62,114 L74,102"/>
+  </g>
+  <g fill="#141a1d">
+    <path d="M300,34 q5,-6 10,0 q5,-6 10,0 q-5,3 -10,0 q-5,3 -10,0 Z"/>
+    <path d="M330,50 q4,-5 8,0 q4,-5 8,0 q-4,3 -8,0 q-4,3 -8,0 Z"/>
+    <path d="M280,52 q4,-5 8,0 q4,-5 8,0 q-4,3 -8,0 q-4,3 -8,0 Z"/>
+  </g>
+  <rect x="0" y="120" width="400" height="40" fill="url(#gFog)"/>
+  <path fill="#0b0e10" d="M0,160 L0,148 L64,142 L128,150 L192,144 L256,152 L320,146 L384,152 L400,148 L400,160 Z"/>
+</svg>

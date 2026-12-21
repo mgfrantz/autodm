@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160" viewBox="0 0 400 160" role="img" aria-label="High magic: a floating crystal citadel amid arcane rings">
+  <defs>
+    <linearGradient id="mSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#160f33"/>
+      <stop offset="0.6" stop-color="#3d2a6e"/>
+      <stop offset="1" stop-color="#7a5cc4"/>
+    </linearGradient>
+    <linearGradient id="mCrystal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe9b3"/>
+      <stop offset="1" stop-color="#7a6bc4"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="160" fill="url(#mSky)"/>
+  <g fill="#e8dcc0">
+    <circle cx="44" cy="30" r="1.2" opacity="0.6"/>
+    <circle cx="104" cy="20" r="0.9" opacity="0.4"/>
+    <circle cx="168" cy="44" r="1" opacity="0.5"/>
+    <circle cx="232" cy="18" r="1.2" opacity="0.6"/>
+    <circle cx="300" cy="38" r="0.9" opacity="0.4"/>
+    <circle cx="352" cy="24" r="1.1" opacity="0.55"/>
+    <circle cx="376" cy="64" r="0.8" opacity="0.35"/>
+    <path transform="translate(120,52)" d="M0,-6 Q1,-1 6,0 Q1,1 0,6 Q-1,1 -6,0 Q-1,-1 0,-6 Z" opacity="0.7"/>
+    <path transform="translate(330,86)" d="M0,-5 Q1,-1 5,0 Q1,1 0,5 Q-1,1 -5,0 Q-1,-1 0,-5 Z" opacity="0.6"/>
+  </g>
+  <g fill="none" stroke="#d4af37" opacity="0.45">
+    <ellipse cx="200" cy="86" rx="130" ry="34" stroke-width="1.2"/>
+    <ellipse cx="200" cy="86" rx="112" ry="26" stroke-width="0.8" opacity="0.7"/>
+  </g>
+  <g fill="#4a3b8a" opacity="0.8">
+    <path d="M60,160 L60,124 L92,104 L124,124 L124,160 Z"/>
+    <path d="M276,160 L276,120 L308,98 L340,120 L340,160 Z"/>
+  </g>
+  <path fill="#2a2148" d="M132,112 L200,86 L268,112 L244,128 L200,136 L156,128 Z"/>
+  <path fill="#1e1838" d="M156,128 L200,136 L244,128 L232,146 L200,154 L168,146 Z"/>
+  <path fill="url(#mCrystal)" d="M200,42 L214,68 L206,92 L194,92 L186,68 Z"/>
+  <path fill="#ffe9b3" opacity="0.8" d="M200,42 L206,92 L194,92 Z"/>
+  <path fill="#2a2148" d="M178,92 L200,84 L222,92 L214,108 L200,112 L186,108 Z"/>
+  <g fill="#ffd98c" opacity="0.85">
+    <circle cx="200" cy="76" r="2.4"/>
+    <circle cx="166" cy="118" r="1.8"/>
+    <circle cx="234" cy="118" r="1.8"/>
+  </g>
+  <path fill="#120d26" d="M0,160 L0,146 L64,140 L128,150 L192,142 L256,152 L320,144 L384,152 L400,148 L400,160 Z"/>
+</svg>

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160" viewBox="0 0 400 160" role="img" aria-label="Dark fantasy: a blood moon over jagged spires">
+  <defs>
+    <linearGradient id="dSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d0a14"/>
+      <stop offset="0.6" stop-color="#3a1220"/>
+      <stop offset="1" stop-color="#6b1f24"/>
+    </linearGradient>
+    <radialGradient id="dMoon">
+      <stop offset="0" stop-color="#e8a08a" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#b34a3a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="400" height="160" fill="url(#dSky)"/>
+  <circle cx="286" cy="58" r="52" fill="url(#dMoon)"/>
+  <circle cx="286" cy="58" r="24" fill="#c4664f"/>
+  <circle cx="278" cy="52" r="5" fill="#9c4636" opacity="0.7"/>
+  <circle cx="294" cy="66" r="3.5" fill="#9c4636" opacity="0.6"/>
+  <g fill="#e8dcc0" opacity="0.5">
+    <circle cx="60" cy="30" r="1.2"/>
+    <circle cx="120" cy="52" r="0.9"/>
+    <circle cx="180" cy="24" r="1"/>
+    <circle cx="340" cy="34" r="1.1"/>
+    <circle cx="370" cy="80" r="0.8"/>
+  </g>
+  <path fill="#1d1220" d="M0,160 L0,104 L34,72 L52,96 L76,54 L98,92 L120,66 L140,100 L164,70 L184,104 L206,80 L232,110 L258,88 L282,112 L310,84 L334,108 L358,76 L380,104 L400,88 L400,160 Z"/>
+  <g fill="#120b16">
+    <path d="M58,160 L58,118 L70,118 L70,88 L78,88 L78,118 L90,118 L90,160 Z"/>
+    <path d="M310,160 L310,124 L322,124 L322,96 L330,96 L330,124 L342,124 L342,160 Z"/>
+  </g>
+  <g stroke="#0d0810" stroke-width="3" fill="none" stroke-linecap="round">
+    <path d="M132,160 L132,128 M132,140 L116,126 M132,134 L148,122 M126,128 L120,110"/>
+  </g>
+  <g fill="#0d0810">
+    <path d="M196,40 q6,-7 12,0 q6,-7 12,0 q-6,4 -12,0 q-6,4 -12,0 Z"/>
+    <path d="M236,30 q5,-6 10,0 q5,-6 10,0 q-5,3 -10,0 q-5,3 -10,0 Z"/>
+    <path d="M160,64 q4,-5 8,0 q4,-5 8,0 q-4,3 -8,0 q-4,3 -8,0 Z"/>
+  </g>
+  <path fill="#0b070e" d="M0,160 L0,140 L52,132 L104,144 L156,136 L208,146 L260,138 L312,148 L364,140 L400,146 L400,160 Z"/>
+</svg>

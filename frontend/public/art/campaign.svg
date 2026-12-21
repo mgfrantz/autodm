@@ -1,0 +1,307 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="640" viewBox="0 0 1600 640" role="img" aria-label="Misty mountain valley with a castle keep under a warm dusk sky">
+  <!--
+    Original layered fantasy panorama for the campaign-book Home banner.
+    Palette follows the app theme: arcane indigo night, blood-crimson dusk,
+    parchment mist and gold light. Decoration only — no lettering.
+  -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#141026"/>
+      <stop offset="0.28" stop-color="#231a3d"/>
+      <stop offset="0.46" stop-color="#3f1f43"/>
+      <stop offset="0.6" stop-color="#61262f"/>
+      <stop offset="0.72" stop-color="#8a3b2a"/>
+      <stop offset="0.84" stop-color="#b26730"/>
+      <stop offset="0.94" stop-color="#cf9245"/>
+      <stop offset="1" stop-color="#e0b266"/>
+    </linearGradient>
+    <radialGradient id="sunGlow">
+      <stop offset="0" stop-color="#ffe5a8" stop-opacity="0.85"/>
+      <stop offset="0.18" stop-color="#f2b465" stop-opacity="0.5"/>
+      <stop offset="0.45" stop-color="#c9793b" stop-opacity="0.2"/>
+      <stop offset="0.75" stop-color="#9a4c30" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#9a4c30" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="valleyLight">
+      <stop offset="0" stop-color="#f5c878" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#d5924e" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#d5924e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="warmLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe9b3"/>
+      <stop offset="1" stop-color="#e8a94e"/>
+    </linearGradient>
+    <linearGradient id="mistBand" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d8cfc0" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#d8cfc0" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#d8cfc0" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="moonHalo">
+      <stop offset="0" stop-color="#e8dcc0" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#e8dcc0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vignette" cx="0.5" cy="0.45" r="0.72">
+      <stop offset="0.55" stop-color="#0b0714" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0b0714" stop-opacity="0.5"/>
+    </radialGradient>
+    <filter id="glow" x="-120%" y="-120%" width="340%" height="340%">
+      <feGaussianBlur stdDeviation="3.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="soft" x="-40%" y="-300%" width="180%" height="700%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <filter id="haze" x="-30%" y="-200%" width="160%" height="500%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" result="noise"/>
+      <feColorMatrix in="noise" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.06 0"/>
+    </filter>
+    <!-- Reusable pine silhouette, trunk base at origin, drawn upward. -->
+    <g id="pine">
+      <path d="M0,-118 L21,-76 L10,-76 L31,-36 L15,-36 L42,6 L-42,6 L-15,-36 L-31,-36 L-10,-76 L-21,-76 Z"/>
+      <rect x="-4" y="6" width="8" height="15"/>
+    </g>
+  </defs>
+
+  <!-- ================= Sky ================= -->
+  <rect x="0" y="0" width="1600" height="480" fill="url(#sky)"/>
+
+  <!-- Stars -->
+  <g fill="#e8dcc0">
+    <circle cx="60" cy="40" r="1.1" opacity="0.5"/>
+    <circle cx="140" cy="90" r="0.9" opacity="0.35"/>
+    <circle cx="210" cy="50" r="1.3" opacity="0.6"/>
+    <circle cx="95" cy="150" r="0.8" opacity="0.3"/>
+    <circle cx="260" cy="130" r="1" opacity="0.45"/>
+    <circle cx="395" cy="45" r="1.2" opacity="0.55"/>
+    <circle cx="455" cy="110" r="0.8" opacity="0.35"/>
+    <circle cx="520" cy="60" r="1.1" opacity="0.5"/>
+    <circle cx="590" cy="140" r="0.9" opacity="0.4"/>
+    <circle cx="660" cy="80" r="1.2" opacity="0.55"/>
+    <circle cx="720" cy="190" r="0.8" opacity="0.3"/>
+    <circle cx="760" cy="40" r="1" opacity="0.5"/>
+    <circle cx="830" cy="120" r="0.9" opacity="0.35"/>
+    <circle cx="900" cy="70" r="1.1" opacity="0.5"/>
+    <circle cx="960" cy="160" r="0.8" opacity="0.3"/>
+    <circle cx="1020" cy="95" r="1.2" opacity="0.5"/>
+    <circle cx="1090" cy="45" r="1" opacity="0.45"/>
+    <circle cx="1150" cy="150" r="0.9" opacity="0.35"/>
+    <circle cx="1220" cy="110" r="1.1" opacity="0.5"/>
+    <circle cx="1290" cy="60" r="1.2" opacity="0.55"/>
+    <circle cx="1360" cy="140" r="0.8" opacity="0.3"/>
+    <circle cx="1420" cy="85" r="1.1" opacity="0.5"/>
+    <circle cx="1490" cy="120" r="0.9" opacity="0.4"/>
+    <circle cx="1545" cy="55" r="1.2" opacity="0.5"/>
+    <circle cx="50" cy="200" r="0.8" opacity="0.3"/>
+    <circle cx="500" cy="200" r="0.8" opacity="0.25"/>
+    <circle cx="1000" cy="200" r="0.9" opacity="0.3"/>
+    <path transform="translate(430,70)" d="M0,-8 Q1.4,-1.4 8,0 Q1.4,1.4 0,8 Q-1.4,1.4 -8,0 Q-1.4,-1.4 0,-8 Z" opacity="0.85"/>
+    <path transform="translate(1180,55)" d="M0,-8 Q1.4,-1.4 8,0 Q1.4,1.4 0,8 Q-1.4,1.4 -8,0 Q-1.4,-1.4 0,-8 Z" opacity="0.7"/>
+    <path transform="translate(1365,120)" d="M0,-5 Q1,-1 5,0 Q1,1 0,5 Q-1,1 -5,0 Q-1,-1 0,-5 Z" opacity="0.55"/>
+  </g>
+
+  <!-- Crescent moon -->
+  <circle cx="305" cy="95" r="40" fill="url(#moonHalo)"/>
+  <circle cx="305" cy="95" r="21" fill="#e8dcc0" opacity="0.92"/>
+  <circle cx="313" cy="88" r="19" fill="#141026" opacity="0.96"/>
+
+  <!-- Distant birds -->
+  <g stroke="#1a1230" stroke-width="2.6" fill="none" opacity="0.8" stroke-linecap="round">
+    <path d="M600,148 q6,-8 12,0 q6,-8 12,0"/>
+    <path d="M648,128 q5,-7 10,0 q5,-7 10,0"/>
+    <path d="M560,170 q4,-6 8,0 q4,-6 8,0"/>
+  </g>
+
+  <!-- Cloud banks -->
+  <g filter="url(#soft)">
+    <ellipse cx="300" cy="210" rx="150" ry="10" fill="#231a3d" opacity="0.5"/>
+    <ellipse cx="520" cy="300" rx="190" ry="13" fill="#3a2246" opacity="0.5"/>
+    <ellipse cx="820" cy="250" rx="230" ry="12" fill="#231a3d" opacity="0.45"/>
+    <ellipse cx="1100" cy="292" rx="250" ry="14" fill="#4a2136" opacity="0.42"/>
+    <ellipse cx="700" cy="372" rx="260" ry="15" fill="#b4762f" opacity="0.28"/>
+    <ellipse cx="1020" cy="338" rx="240" ry="13" fill="#934a28" opacity="0.3"/>
+  </g>
+
+  <!-- Setting sun behind the pass -->
+  <circle cx="878" cy="368" r="260" fill="url(#sunGlow)"/>
+  <circle cx="878" cy="368" r="30" fill="#ffd98c" opacity="0.95"/>
+  <circle cx="878" cy="368" r="15" fill="#ffe9b8" opacity="0.92"/>
+
+  <!-- ================= Far ridges (hazy) ================= -->
+  <path fill="#5c4d70" opacity="0.7" d="M0,480 L0,436 L62,356 L130,396 L212,340 L284,382 L354,334 L420,380 L490,340 L560,382 L626,344 L692,378 L750,364 L802,392 L858,400 L918,386 L982,340 L1054,380 L1126,338 L1198,380 L1270,342 L1340,384 L1410,348 L1480,388 L1550,356 L1600,382 L1600,436 Z"/>
+  <rect x="0" y="358" width="1600" height="80" fill="url(#mistBand)" opacity="0.55"/>
+
+  <path fill="#4a3b58" opacity="0.85" d="M0,480 L0,438 L86,402 L170,422 L254,392 L338,416 L422,386 L506,412 L590,388 L670,410 L746,420 L822,426 L898,428 L974,418 L1050,392 L1122,416 L1194,388 L1266,412 L1338,390 L1410,414 L1482,394 L1554,416 L1600,402 L1600,438 Z"/>
+  <rect x="0" y="396" width="1600" height="58" fill="url(#mistBand)" opacity="0.6"/>
+
+  <!-- ================= Mid ranges ================= -->
+  <path fill="#3b2d46" d="M0,480 L0,436 L56,358 L124,302 L192,346 L256,306 L322,368 L384,324 L448,382 L512,342 L576,404 L640,436 Z"/>
+  <g fill="#c9803a" opacity="0.45">
+    <path d="M124,302 L96,320 L124,314 Z"/>
+    <path d="M256,306 L228,324 L256,318 Z"/>
+    <path d="M384,324 L360,342 L384,336 Z"/>
+  </g>
+
+  <path fill="#34283f" d="M960,480 L960,436 L1010,404 L1072,374 L1140,350 L1208,364 L1276,338 L1344,358 L1412,332 L1480,356 L1542,336 L1600,354 L1600,436 Z"/>
+  <path fill="#c9803a" opacity="0.45" d="M1072,374 L1038,392 L1072,384 Z"/>
+  <path fill="#c9803a" opacity="0.35" d="M1276,338 L1252,354 L1276,348 Z"/>
+
+  <!-- Light pooling in the valley -->
+  <ellipse cx="878" cy="462" rx="380" ry="120" fill="url(#valleyLight)"/>
+
+  <!-- Glints on the still water catching the last light -->
+  <g fill="#ffe3a3" opacity="0.35">
+    <path d="M700,470 l46,-6 l1,3 l-46,6 Z"/>
+    <path d="M790,478 l30,-5 l1,3 l-30,5 Z"/>
+    <path d="M1000,484 l38,-6 l1,3 l-38,6 Z"/>
+    <path d="M1210,490 l30,-5 l1,3 l-30,5 Z"/>
+  </g>
+
+  <!-- ================= Castle hill ================= -->
+  <path fill="#2b2130" d="M940,480 C1000,452 1052,432 1108,410 C1150,394 1196,386 1246,398 C1302,412 1344,444 1382,480 Z"/>
+  <path fill="#c9803a" opacity="0.35" d="M1108,410 C1078,420 1048,432 1018,448 L1054,442 C1082,430 1098,420 1108,410 Z"/>
+
+  <!-- ================= Castle keep ================= -->
+  <g transform="translate(1176,380)">
+    <!-- Rear spire -->
+    <rect x="-13" y="-166" width="26" height="54" fill="#1e1721"/>
+    <path d="M-17,-164 L0,-204 L17,-164 Z" fill="#171019"/>
+    <line x1="0" y1="-204" x2="0" y2="-216" stroke="#171019" stroke-width="2"/>
+    <path d="M0,-216 L16,-210 L0,-204 Z" fill="#8b1a1a"/>
+
+    <!-- Central keep -->
+    <rect x="-40" y="-118" width="80" height="88" fill="#221a24"/>
+    <g fill="#221a24">
+      <rect x="-40" y="-127" width="9" height="9"/>
+      <rect x="-22" y="-127" width="9" height="9"/>
+      <rect x="-4" y="-127" width="9" height="9"/>
+      <rect x="14" y="-127" width="9" height="9"/>
+      <rect x="32" y="-127" width="8" height="9"/>
+    </g>
+
+    <!-- Curtain wall -->
+    <rect x="-118" y="-38" width="236" height="38" fill="#221822"/>
+    <g fill="#221822">
+      <rect x="-118" y="-46" width="8" height="8"/>
+      <rect x="-106" y="-46" width="8" height="8"/>
+      <rect x="-94" y="-46" width="8" height="8"/>
+      <rect x="-82" y="-46" width="8" height="8"/>
+      <rect x="-70" y="-46" width="8" height="8"/>
+      <rect x="-58" y="-46" width="8" height="8"/>
+      <rect x="42" y="-46" width="8" height="8"/>
+      <rect x="54" y="-46" width="8" height="8"/>
+      <rect x="66" y="-46" width="8" height="8"/>
+      <rect x="78" y="-46" width="8" height="8"/>
+      <rect x="90" y="-46" width="8" height="8"/>
+      <rect x="102" y="-46" width="8" height="8"/>
+      <rect x="110" y="-46" width="8" height="8"/>
+    </g>
+
+    <!-- Front towers -->
+    <rect x="-97" y="-88" width="36" height="88" fill="#221822"/>
+    <path d="M-101,-86 L-79,-130 L-57,-86 Z" fill="#1a121b"/>
+    <line x1="-79" y1="-130" x2="-79" y2="-146" stroke="#1a121b" stroke-width="2"/>
+    <path d="M-79,-146 L-61,-140 L-79,-134 Z" fill="#8b1a1a"/>
+
+    <rect x="61" y="-98" width="36" height="98" fill="#221822"/>
+    <path d="M57,-96 L79,-142 L101,-96 Z" fill="#1a121b"/>
+    <line x1="79" y1="-142" x2="79" y2="-158" stroke="#1a121b" stroke-width="2"/>
+    <path d="M79,-158 L61,-152 L79,-146 Z" fill="#8b1a1a"/>
+
+    <!-- Gatehouse -->
+    <rect x="-28" y="-58" width="56" height="58" fill="#281d26"/>
+    <g fill="#281d26">
+      <rect x="-28" y="-66" width="8" height="8"/>
+      <rect x="-16" y="-66" width="8" height="8"/>
+      <rect x="-4" y="-66" width="8" height="8"/>
+      <rect x="8" y="-66" width="8" height="8"/>
+      <rect x="20" y="-66" width="8" height="8"/>
+    </g>
+
+    <!-- Warm-lit windows and gate -->
+    <g fill="url(#warmLight)" filter="url(#glow)">
+      <path d="M-11,0 L-11,-20 Q0,-33 11,-20 L11,0 Z"/>
+      <rect x="-25" y="-94" width="7" height="16"/>
+      <rect x="18" y="-94" width="7" height="16"/>
+      <circle cx="0" cy="-78" r="5"/>
+      <rect x="-88" y="-64" width="7" height="13"/>
+      <rect x="-74" y="-46" width="7" height="11"/>
+      <rect x="70" y="-74" width="7" height="13"/>
+      <rect x="84" y="-54" width="7" height="11"/>
+    </g>
+
+    <!-- Rim light on the sun-facing (left) edges -->
+    <g stroke="#d08842" fill="none" stroke-linecap="round">
+      <path d="M-97,-88 L-97,-4" stroke-width="2.6" opacity="0.75"/>
+      <path d="M-101,-86 L-79,-130" stroke-width="2" opacity="0.75"/>
+      <path d="M-40,-118 L-40,-40" stroke-width="2.4" opacity="0.65"/>
+      <path d="M-28,-58 L-28,-4" stroke-width="2" opacity="0.6"/>
+      <path d="M-17,-164 L0,-204" stroke-width="1.8" opacity="0.65"/>
+      <path d="M-118,-38 L-118,-2" stroke-width="2" opacity="0.6"/>
+      <path d="M-13,-166 L-13,-118" stroke-width="1.6" opacity="0.5"/>
+    </g>
+
+    <!-- Short approach path from the gate down the hill -->
+    <path fill="#e0b266" opacity="0.28" d="M-9,0 C-6,26 -18,40 -34,56 C-48,70 -58,84 -62,100 L-36,100 C-32,82 -20,68 -4,54 C10,42 16,24 13,0 Z"/>
+  </g>
+
+  <!-- Mist at the castle base -->
+  <rect x="840" y="410" width="620" height="60" fill="url(#mistBand)" opacity="0.45"/>
+
+  <!-- ================= Near hills ================= -->
+  <rect x="0" y="448" width="1600" height="58" fill="url(#mistBand)" opacity="0.22"/>
+  <path fill="#241a28" d="M0,640 L0,470 L90,482 L200,462 L320,480 L430,466 L560,484 L680,472 L820,490 L940,480 L1060,496 L1180,484 L1300,500 L1430,486 L1600,502 L1600,640 Z"/>
+  <rect x="0" y="470" width="1600" height="46" fill="url(#mistBand)" opacity="0.14"/>
+
+  <!-- Pines along the crest -->
+  <g fill="#171018">
+    <use href="#pine" transform="translate(140,490) scale(0.95)"/>
+    <use href="#pine" transform="translate(196,486) scale(0.55)"/>
+    <use href="#pine" transform="translate(255,486) scale(0.8)"/>
+    <use href="#pine" transform="translate(415,480) scale(0.9)"/>
+    <use href="#pine" transform="translate(470,486) scale(0.5)"/>
+    <use href="#pine" transform="translate(540,498) scale(0.75)"/>
+    <use href="#pine" transform="translate(602,494) scale(0.5)"/>
+    <use href="#pine" transform="translate(665,493) scale(0.85)"/>
+    <use href="#pine" transform="translate(895,500) scale(0.7)"/>
+    <use href="#pine" transform="translate(1105,506) scale(0.8)"/>
+    <use href="#pine" transform="translate(1215,500) scale(0.9)"/>
+    <use href="#pine" transform="translate(1272,506) scale(0.55)"/>
+    <use href="#pine" transform="translate(1325,511) scale(0.85)"/>
+    <use href="#pine" transform="translate(1455,502) scale(0.75)"/>
+  </g>
+
+  <!-- Foreground shadow band -->
+  <path fill="#130e14" d="M0,640 L0,580 C140,554 300,598 460,580 C620,562 780,610 940,592 C1100,574 1280,620 1440,602 C1500,595 1560,590 1600,586 L1600,640 Z"/>
+
+  <!-- Sparse foreground texture: rocks and grass, kept dark and quiet -->
+  <g fill="#1d1520">
+    <path d="M236,604 q14,-10 30,-6 q12,3 20,10 q-18,6 -34,4 q-10,-2 -16,-8 Z"/>
+    <path d="M700,624 q18,-12 38,-8 q14,3 24,12 q-22,7 -42,5 q-12,-2 -20,-9 Z"/>
+    <path d="M1180,616 q16,-9 34,-5 q12,3 18,10 q-18,6 -34,4 q-10,-2 -18,-9 Z"/>
+  </g>
+  <g stroke="#241a28" stroke-width="2" fill="none" stroke-linecap="round">
+    <path d="M330,616 q2,-14 -4,-24 M330,616 q8,-10 8,-22 M330,616 q-6,-10 -12,-14"/>
+    <path d="M980,628 q2,-12 -4,-20 M980,628 q8,-8 8,-18 M980,628 q-6,-8 -12,-12"/>
+    <path d="M1360,624 q2,-12 -4,-20 M1360,624 q8,-8 8,-18 M1360,624 q-6,-8 -12,-12"/>
+  </g>
+
+  <!-- Framing pines -->
+  <g fill="#0d0810">
+    <use href="#pine" transform="translate(46,640) scale(2.1)"/>
+    <use href="#pine" transform="translate(122,662) scale(1.6)"/>
+    <use href="#pine" transform="translate(192,680) scale(1.25)"/>
+    <use href="#pine" transform="translate(1560,640) scale(2.1)"/>
+    <use href="#pine" transform="translate(1470,660) scale(1.6)"/>
+    <use href="#pine" transform="translate(1398,678) scale(1.2)"/>
+  </g>
+
+  <!-- Vignette and print grain -->
+  <rect x="0" y="0" width="1600" height="640" fill="url(#vignette)"/>
+  <rect x="0" y="0" width="1600" height="640" filter="url(#grain)" opacity="0.55"/>
+</svg>

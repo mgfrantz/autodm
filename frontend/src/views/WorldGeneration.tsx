@@ -1,218 +1,664 @@
-import { useState, useEffect } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
-import { generateWorld, createGame, listAdventures, launchStarterAdventure } from '../stores/api'
-import type { AdventureSummary } from '../types'
+import { useEffect, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import {
+  createGame,
+  generateWorld,
+  launchStarterAdventure,
+  listAdventures,
+  listCharacters,
+} from '../stores/api'
+import type { AdventureSummary, Character } from '../types'
 
-const TONES = ['Heroic Fantasy', 'Dark Fantasy', 'High Magic', 'Sword & Sorcery', 'Gothic Horror', 'Mystery & Intrigue']
+/**
+ * World creation — pick a hero, then either open a ready-made adventure or
+ * forge a world tailored to that hero.
+ *
+ * Both lists load independently and each section owns its loading, empty,
+ * error and retry state, so a slow (or down) endpoint never blanks the page.
+ * Starting anything requires a resolved hero; buttons stay disabled until one
+ * is chosen.
+ */
 
-type Mode = 'generate' | 'adventure'
+interface ToneOption {
+  name: string
+  tagline: string
+  description: string
+  art: string
+}
+
+/** Tone choices sent verbatim to the world generator, each with its own art. */
+const TONES: ToneOption[] = [
+  {
+    name: 'Heroic Fantasy',
+    tagline: 'Banners and bright deeds',
+    description: 'A hopeful realm of noble quests, where courage can still turn the tide.',
+    art: '/art/tone-heroic.svg',
+  },
+  {
+    name: 'Dark Fantasy',
+    tagline: 'Curses and hard choices',
+    description: 'A grim world of old curses and harder choices, where every victory costs something.',
+    art: '/art/tone-dark.svg',
+  },
+  {
+    name: 'High Magic',
+    tagline: 'Wild arcana everywhere',
+    description: 'Floating citadels and wild arcana, where every ruin hums with sleeping power.',
+    art: '/art/tone-magic.svg',
+  },
+  {
+    name: 'Sword & Sorcery',
+    tagline: 'Steel beyond the frontier',
+    description: 'Pulp adventure at the edge of civilisation: treacherous sorcerers, ruined temples, keen steel.',
+    art: '/art/tone-sword.svg',
+  },
+  {
+    name: 'Gothic Horror',
+    tagline: 'The night is listening',
+    description: 'Candlelit manors and creeping dread, where the night always seems to be listening.',
+    art: '/art/tone-gothic.svg',
+  },
+  {
+    name: 'Mystery & Intrigue',
+    tagline: 'Whispers in the court',
+    description: 'Masked courts and whispered plots, where the truth is the deadliest treasure.',
+    art: '/art/tone-intrigue.svg',
+  },
+]
+
+type Mode = 'adventure' | 'generate'
+type FetchStatus = 'loading' | 'loaded' | 'error'
+type Working = { kind: 'generate' } | { kind: 'adventure'; id: string } | null
+
+interface UiError {
+  message: string
+  hint?: string
+}
+
+interface WorldGenerationLocationState {
+  characterId?: number
+}
+
+function SectionHeading({ numeral, id, children }: { numeral: string; id?: string; children: ReactNode }) {
+  return (
+    <h2 id={id} className="flex items-baseline gap-2 font-fantasy text-xl text-parchment-200">
+      <span aria-hidden="true" className="text-sm text-gold-400">
+        {numeral}
+      </span>
+      {children}
+    </h2>
+  )
+}
+
+function HeroSkeleton() {
+  return (
+    <div
+      aria-hidden="true"
+      className="rounded-lg border border-parchment-700/60 bg-parchment-900/50 p-3"
+    >
+      <div className="skeleton mb-2 h-3.5 w-2/3 rounded" />
+      <div className="skeleton h-3 w-1/2 rounded" />
+    </div>
+  )
+}
+
+function AdventureSkeleton() {
+  return (
+    <div
+      aria-hidden="true"
+      className="rounded-lg border border-parchment-700/60 bg-parchment-900/50 p-4"
+    >
+      <div className="skeleton mb-2 h-4 w-1/2 rounded" />
+      <div className="skeleton mb-2 h-3 w-5/6 rounded" />
+      <div className="skeleton h-3 w-2/3 rounded" />
+    </div>
+  )
+}
+
+function InlineError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="rounded-lg border border-blood-700/70 bg-blood-900/30 p-4">
+      <p className="text-parchment-200">{message}</p>
+      <p className="mt-1 text-sm text-parchment-400">Is the backend running?</p>
+      <button type="button" onClick={onRetry} className="btn-secondary mt-3 w-full py-1.5 text-sm sm:w-auto">
+        Retry
+      </button>
+    </div>
+  )
+}
 
 export default function WorldGeneration() {
   const navigate = useNavigate()
   const location = useLocation()
-  const characterId = (location.state as any)?.characterId
+  const preselectedId =
+    (location.state as WorldGenerationLocationState | null)?.characterId ?? null
 
+  // --- Hero ---------------------------------------------------------------
+  const [heroes, setHeroes] = useState<Character[]>([])
+  const [heroStatus, setHeroStatus] = useState<FetchStatus>('loading')
+  const [heroReload, setHeroReload] = useState(0)
+  const [heroId, setHeroId] = useState<number | null>(preselectedId)
+
+  // --- Adventure / world form --------------------------------------------
   const [mode, setMode] = useState<Mode>('generate')
-  const [tone, setTone] = useState('Heroic Fantasy')
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  // Curated adventures
+  const [tone, setTone] = useState(TONES[0].name)
   const [adventures, setAdventures] = useState<AdventureSummary[]>([])
-  const [adventureLoadError, setAdventureLoadError] = useState(false)
+  const [adventureStatus, setAdventureStatus] = useState<FetchStatus>('loading')
+  const [adventureReload, setAdventureReload] = useState(0)
+
+  // --- Shared transient state --------------------------------------------
+  const [working, setWorking] = useState<Working>(null)
+  const [error, setError] = useState<UiError | null>(null)
+  const busy = working !== null
 
   useEffect(() => {
     let cancelled = false
+    setHeroStatus('loading')
+    listCharacters()
+      .then((list) => {
+        if (cancelled) return
+        setHeroes(list)
+        setHeroStatus('loaded')
+      })
+      .catch(() => {
+        if (!cancelled) setHeroStatus('error')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [heroReload])
+
+  useEffect(() => {
+    let cancelled = false
+    setAdventureStatus('loading')
     listAdventures()
-      .then((list) => { if (!cancelled) setAdventures(list) })
-      .catch(() => { if (!cancelled) setAdventureLoadError(true) })
-    return () => { cancelled = true }
-  }, [])
+      .then((list) => {
+        if (cancelled) return
+        setAdventures(list)
+        setAdventureStatus('loaded')
+      })
+      .catch(() => {
+        if (!cancelled) setAdventureStatus('error')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [adventureReload])
+
+  const selectedHero = useMemo(
+    () => heroes.find((hero) => hero.id === heroId) ?? null,
+    [heroes, heroId],
+  )
+
+  /** A preselected id that isn't in the fetched list (deleted hero, stale link). */
+  const missingPreselectedHero =
+    heroStatus === 'loaded' && heroId !== null && selectedHero === null
+
+  const selectedTone = TONES.find((option) => option.name === tone) ?? TONES[0]
+
+  const chooseHero = (id: number) => {
+    setHeroId(id)
+    setError(null)
+  }
+
+  const ensureHero = (): boolean => {
+    if (selectedHero) return true
+    setError({
+      message: 'Choose a hero before you begin.',
+      hint: 'Select one of your heroes above, or create a new one.',
+    })
+    return false
+  }
 
   const handleGenerate = async () => {
-    if (!characterId) {
-      setError('No character selected. Please create a character first.')
-      return
-    }
-
-    setLoading(true)
+    if (busy || !ensureHero() || !selectedHero) return
+    setWorking({ kind: 'generate' })
     setError(null)
     try {
-      // Generate world tailored to character
-      const world = await generateWorld({ tone, character_id: characterId })
-
-      // Create game session
+      const world = await generateWorld({ tone, character_id: selectedHero.id })
       const game = await createGame({
         name: 'New Adventure',
-        character_id: characterId,
+        character_id: selectedHero.id,
         world_id: world.id,
       })
-
       navigate(`/game/${game.game_id}`)
-    } catch (err) {
-      setError('Failed to generate world. Is the backend running and LLM configured?')
-      setLoading(false)
+    } catch {
+      setError({
+        message: 'The world could not be forged.',
+        hint: 'Check that the backend is running and the LLM is configured, then try again.',
+      })
+      setWorking(null)
     }
   }
 
   const handleStartAdventure = async (adventure: AdventureSummary) => {
-    if (!characterId) {
-      setError('No character selected. Please create a character first.')
-      return
-    }
-
-    setLoading(true)
+    if (busy || !ensureHero() || !selectedHero) return
+    setWorking({ kind: 'adventure', id: adventure.id })
     setError(null)
     try {
-      // Create a World row from the curated adventure
       const { world_id } = await launchStarterAdventure(adventure.id)
-
-      // Create game session (same flow as LLM-generated worlds)
       const game = await createGame({
         name: adventure.name,
-        character_id: characterId,
+        character_id: selectedHero.id,
         world_id,
       })
-
       navigate(`/game/${game.game_id}`)
-    } catch (err) {
-      setError('Failed to start the selected adventure. Is the backend running?')
-      setLoading(false)
+    } catch {
+      setError({
+        message: `Couldn't begin “${adventure.name}”.`,
+        hint: 'Check that the backend is running, then try again.',
+      })
+      setWorking(null)
     }
   }
 
   return (
-    <div className="max-w-2xl mx-auto p-4 sm:p-8 view-enter">
-      <h1 className="font-fantasy text-3xl sm:text-4xl text-parchment-200 mb-2 animate-slide-up">Forge Your World</h1>
-      <p className="text-parchment-400 mb-8 animate-fade-in" style={{ animationDelay: '0.1s' }}>
-        Choose a ready-made adventure, or let the DM craft a unique world tailored to your character.
-      </p>
+    <div className="view-enter mx-auto max-w-3xl p-4 sm:p-8">
+      <header className="mb-6 sm:mb-8">
+        <p className="font-fantasy text-[11px] uppercase tracking-[0.3em] text-gold-400/90">
+          The Campaign Book
+        </p>
+        <h1 className="mt-2 font-fantasy text-3xl text-parchment-200 sm:text-4xl">
+          Forge Your World
+        </h1>
+        <span
+          aria-hidden="true"
+          className="mt-3 block h-px w-28 bg-gradient-to-r from-gold-400/80 to-transparent"
+        />
+        <p className="mt-3 max-w-xl text-sm text-parchment-400 sm:text-base">
+          Choose a ready-made adventure, or let the Dungeon Master craft a realm around your
+          hero.
+        </p>
+      </header>
 
-      {/* Mode toggle */}
-      <div className="flex gap-2 mb-6 animate-slide-up" style={{ animationDelay: '0.12s' }}>
-        <button
-          onClick={() => { setMode('adventure'); setError(null) }}
-          disabled={loading}
-          className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200
-            ${mode === 'adventure' ? 'bg-arcane-600 text-parchment-50 shadow-lg shadow-arcane-900/40' : 'bg-parchment-700 text-parchment-300 hover:bg-parchment-600'}`}
-        >
-          📜 Starter Adventures
-        </button>
-        <button
-          onClick={() => { setMode('generate'); setError(null) }}
-          disabled={loading}
-          className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200
-            ${mode === 'generate' ? 'bg-arcane-600 text-parchment-50 shadow-lg shadow-arcane-900/40' : 'bg-parchment-700 text-parchment-300 hover:bg-parchment-600'}`}
-        >
-          ✨ Generate New World
-        </button>
-      </div>
+      {/* ================= I. Hero ================= */}
+      <section
+        aria-labelledby="hero-heading"
+        aria-busy={heroStatus === 'loading'}
+        className="panel mb-6 animate-slide-up"
+      >
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <SectionHeading numeral="I.">Choose Your Hero</SectionHeading>
+          <Link
+            to="/character/new"
+            className="rounded text-sm font-semibold text-gold-400 underline-offset-4 transition-colors hover:text-gold-500 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400"
+          >
+            + New Hero
+          </Link>
+        </div>
 
-      <div className="panel space-y-6 animate-slide-up" style={{ animationDelay: '0.15s' }}>
-        {/* === Starter adventure picker === */}
-        {mode === 'adventure' && (
+        {heroStatus === 'loading' && (
           <>
-            <p className="text-parchment-400 text-sm">
-              Ready-to-play, hand-crafted adventures. No LLM configuration required for world
-              creation — works out of the box.
-            </p>
-
-            {adventureLoadError && (
-              <div className="bg-blood-700/40 border border-blood-500 rounded-lg p-3 text-parchment-200 text-sm">
-                Couldn't load starter adventures. Is the backend running?
-              </div>
-            )}
-
-            <div className="space-y-3">
-              {adventures.map((adv) => (
-                <button
-                  key={adv.id}
-                  onClick={() => handleStartAdventure(adv)}
-                  disabled={loading}
-                  className="w-full text-left p-4 rounded-lg bg-parchment-700 hover:bg-parchment-600 border border-parchment-600/50
-                    hover:border-arcane-500/60 transition-all duration-200 hover:-translate-y-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <div className="flex items-start justify-between gap-3 mb-1">
-                    <h3 className="font-fantasy text-lg text-parchment-100">{adv.name}</h3>
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-parchment-800 text-parchment-400 whitespace-nowrap">
-                      Lvl {adv.recommended_level}+
-                    </span>
-                  </div>
-                  <p className="text-parchment-300 text-sm mb-2">{adv.tagline}</p>
-                  <p className="text-parchment-500 text-xs leading-relaxed mb-2">{adv.blurb}</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    <span className="text-xs px-2 py-0.5 rounded bg-arcane-900/40 text-arcane-300">{adv.tone}</span>
-                    {adv.tags.map((t) => (
-                      <span key={t} className="text-xs px-2 py-0.5 rounded bg-parchment-800 text-parchment-500">{t}</span>
-                    ))}
-                  </div>
-                </button>
-              ))}
-
-              {adventures.length === 0 && !adventureLoadError && (
-                <div className="text-center text-parchment-500 text-sm py-6">
-                  <span className="inline-block animate-spin mr-2">🎲</span> Loading adventures…
-                </div>
-              )}
+            <span className="sr-only">Loading your heroes…</span>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <HeroSkeleton />
+              <HeroSkeleton />
             </div>
           </>
         )}
 
-        {/* === LLM world generation === */}
-        {mode === 'generate' && (
+        {heroStatus === 'error' && (
+          <InlineError
+            message="Couldn't load your heroes."
+            onRetry={() => setHeroReload((n) => n + 1)}
+          />
+        )}
+
+        {heroStatus === 'loaded' && heroes.length === 0 && (
+          <div className="rounded-lg border border-dashed border-parchment-700 bg-parchment-900/40 p-5 text-center">
+            <p className="text-parchment-300">You have no heroes yet.</p>
+            <p className="mt-1 text-sm text-parchment-500">
+              Every campaign begins with one.
+            </p>
+            <Link to="/character/new" className="btn-primary mt-4 inline-flex">
+              Create Your First Hero
+            </Link>
+          </div>
+        )}
+
+        {missingPreselectedHero && (
+          <p role="status" className="mb-3 rounded-lg border border-gold-400/30 bg-parchment-900/60 p-3 text-sm text-parchment-300">
+            That hero could not be found. Choose another below.
+          </p>
+        )}
+
+        {heroStatus === 'loaded' && heroes.length > 0 && (
           <>
-            <div>
-              <label className="block text-parchment-300 mb-3 font-semibold text-lg">Campaign Tone</label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {TONES.map((t) => (
+            {selectedHero ? (
+              <div className="mb-3 flex items-center gap-3 rounded-lg border border-gold-400/40 bg-parchment-900/70 p-3">
+                <div
+                  aria-hidden="true"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-gold-400/50 bg-gradient-to-br from-blood-600 to-arcane-700 font-fantasy text-lg text-parchment-50"
+                >
+                  {selectedHero.name.charAt(0).toUpperCase()}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-semibold text-parchment-100">
+                    {selectedHero.name}
+                  </p>
+                  <p className="truncate text-sm text-parchment-400">
+                    Level {selectedHero.level} {selectedHero.race} {selectedHero.char_class}
+                  </p>
+                  <p className="text-xs text-parchment-500">
+                    HP {selectedHero.current_hp}/{selectedHero.max_hp} · AC{' '}
+                    {selectedHero.armor_class}
+                  </p>
+                </div>
+                <span className="hidden shrink-0 rounded-full border border-gold-400/40 px-2 py-0.5 text-[10px] uppercase tracking-wider text-gold-400 sm:inline">
+                  Selected
+                </span>
+              </div>
+            ) : (
+              <p className="mb-3 text-sm text-parchment-400">
+                Select the hero who will carry this campaign.
+              </p>
+            )}
+
+            <div
+              role="group"
+              aria-label="Your heroes"
+              className="grid max-h-72 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+            >
+              {heroes.map((hero) => {
+                const selected = hero.id === heroId
+                return (
                   <button
-                    key={t}
-                    onClick={() => setTone(t)}
-                    className={`py-3 rounded-lg text-sm font-semibold transition-all duration-200 text-left px-4
-                      ${tone === t ? 'bg-blood-600 text-parchment-50 shadow-lg shadow-blood-900/40' : 'bg-parchment-700 text-parchment-300 hover:bg-parchment-600 hover:-translate-y-0.5'}`}
+                    key={hero.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => chooseHero(hero.id)}
+                    disabled={busy}
+                    className={`min-w-0 rounded-lg border p-3 text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 disabled:cursor-not-allowed disabled:opacity-60 ${
+                      selected
+                        ? 'border-gold-400/70 bg-parchment-800'
+                        : 'border-parchment-700/60 bg-parchment-900/40 hover:border-parchment-600 hover:bg-parchment-800/70'
+                    }`}
                   >
-                    {t}
+                    <span className="block truncate font-semibold text-parchment-200">
+                      {hero.name}
+                    </span>
+                    <span className="block truncate text-xs text-parchment-400">
+                      Lvl {hero.level} · {hero.race} {hero.char_class}
+                    </span>
                   </button>
-                ))}
+                )
+              })}
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* ================= II. Adventure ================= */}
+      <section
+        aria-labelledby="adventure-heading"
+        aria-busy={adventureStatus === 'loading' || working?.kind === 'adventure'}
+        className="panel animate-slide-up"
+        style={{ animationDelay: '0.1s' }}
+      >
+        <div className="mb-4">
+          <SectionHeading numeral="II." id="adventure-heading">
+            Choose Your Path
+          </SectionHeading>
+        </div>
+
+        <div role="group" aria-label="Adventure source" className="mb-5 grid gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            aria-pressed={mode === 'adventure'}
+            onClick={() => {
+              setMode('adventure')
+              setError(null)
+            }}
+            disabled={busy}
+            className={`rounded-lg border px-4 py-3 text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 disabled:cursor-not-allowed disabled:opacity-60 ${
+              mode === 'adventure'
+                ? 'border-gold-400/70 bg-parchment-800 text-parchment-100'
+                : 'border-parchment-700/60 bg-parchment-900/40 text-parchment-300 hover:border-parchment-600 hover:bg-parchment-800/70'
+            }`}
+          >
+            <span className="block font-fantasy text-sm">Ready-Made Adventures</span>
+            <span className="mt-0.5 block text-xs text-parchment-400">
+              Hand-crafted tales, playable right away
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === 'generate'}
+            onClick={() => {
+              setMode('generate')
+              setError(null)
+            }}
+            disabled={busy}
+            className={`rounded-lg border px-4 py-3 text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 disabled:cursor-not-allowed disabled:opacity-60 ${
+              mode === 'generate'
+                ? 'border-gold-400/70 bg-parchment-800 text-parchment-100'
+                : 'border-parchment-700/60 bg-parchment-900/40 text-parchment-300 hover:border-parchment-600 hover:bg-parchment-800/70'
+            }`}
+          >
+            <span className="block font-fantasy text-sm">Forge a New World</span>
+            <span className="mt-0.5 block text-xs text-parchment-400">
+              A unique realm shaped around your hero
+            </span>
+          </button>
+        </div>
+
+        {/* ---- Starter adventures ---- */}
+        {mode === 'adventure' && (
+          <div className="space-y-4">
+            <p className="text-sm text-parchment-400">
+              Ready-to-play, hand-crafted adventures. No LLM configuration is needed to begin.
+            </p>
+
+            {adventureStatus === 'loading' && (
+              <>
+                <span className="sr-only">Loading adventures…</span>
+                <div className="space-y-3">
+                  <AdventureSkeleton />
+                  <AdventureSkeleton />
+                </div>
+              </>
+            )}
+
+            {adventureStatus === 'error' && (
+              <InlineError
+                message="Couldn't load the ready-made adventures."
+                onRetry={() => setAdventureReload((n) => n + 1)}
+              />
+            )}
+
+            {adventureStatus === 'loaded' && adventures.length === 0 && (
+              <div className="rounded-lg border border-dashed border-parchment-700 bg-parchment-900/40 p-4 text-center text-sm text-parchment-400">
+                No ready-made adventures are available. Forge a new world instead.
+              </div>
+            )}
+
+            {adventureStatus === 'loaded' && adventures.length > 0 && (
+              <ul className="space-y-3">
+                {adventures.map((adventure) => {
+                  const launching = working?.kind === 'adventure' && working.id === adventure.id
+                  return (
+                    <li key={adventure.id}>
+                      <button
+                        type="button"
+                        onClick={() => handleStartAdventure(adventure)}
+                        disabled={busy || !selectedHero}
+                        aria-describedby={
+                          !selectedHero && heroStatus === 'loaded' ? 'adventure-needs-hero' : undefined
+                        }
+                        className="w-full rounded-lg border border-parchment-700/60 bg-parchment-900/50 p-4 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-gold-400/50 hover:bg-parchment-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0"
+                      >
+                        <div className="mb-1 flex flex-wrap items-start justify-between gap-2">
+                          <h3 className="font-fantasy text-lg text-parchment-100">
+                            {adventure.name}
+                          </h3>
+                          <span className="whitespace-nowrap rounded-full bg-parchment-800 px-2 py-0.5 text-xs text-parchment-400">
+                            Level {adventure.recommended_level}+
+                          </span>
+                        </div>
+                        <p className="text-sm text-parchment-300">{adventure.tagline}</p>
+                        <p className="mt-1 text-xs leading-relaxed text-parchment-500">
+                          {adventure.blurb}
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          <span className="rounded bg-arcane-900/40 px-2 py-0.5 text-xs text-arcane-300">
+                            {adventure.tone}
+                          </span>
+                          {adventure.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded bg-parchment-800 px-2 py-0.5 text-xs text-parchment-500"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                        <span className="mt-3 block text-right text-xs font-semibold text-gold-400">
+                          {launching ? 'Opening the adventure…' : 'Begin this adventure →'}
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+
+            {!selectedHero && heroStatus === 'loaded' && (
+              <p id="adventure-needs-hero" className="text-center text-sm text-parchment-500">
+                Choose a hero above to begin an adventure.
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* ---- Generated world ---- */}
+        {mode === 'generate' && (
+          <div className="space-y-5">
+            <div>
+              <p className="mb-1 text-sm text-parchment-400">
+                Set the mood. The Dungeon Master builds regions, factions and a campaign arc to
+                match.
+              </p>
+              <p className="mb-3 text-xs text-parchment-500" aria-live="polite">
+                Selected tone: <span className="text-gold-400">{selectedTone.name}</span> —{' '}
+                {selectedTone.tagline}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2" role="group" aria-label="Campaign tone">
+                {TONES.map((option) => {
+                  const selected = option.name === tone
+                  return (
+                    <button
+                      key={option.name}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setTone(option.name)}
+                      disabled={busy}
+                      className={`group overflow-hidden rounded-lg border text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 disabled:cursor-not-allowed disabled:opacity-60 ${
+                        selected
+                          ? 'border-gold-400/70 bg-parchment-800 shadow-lg shadow-black/30 ring-1 ring-gold-400/30'
+                          : 'border-parchment-700/60 bg-parchment-900/40 hover:-translate-y-0.5 hover:border-parchment-600 hover:bg-parchment-800/70'
+                      }`}
+                    >
+                      <img
+                        src={option.art}
+                        alt=""
+                        loading="lazy"
+                        className="h-16 w-full object-cover opacity-90 transition-opacity group-hover:opacity-100"
+                      />
+                      <span className="block p-3">
+                        <span className="flex items-baseline justify-between gap-2">
+                          <span className="font-fantasy text-sm text-parchment-100">
+                            {option.name}
+                          </span>
+                          {selected && (
+                            <span aria-hidden="true" className="shrink-0 text-xs text-gold-400">
+                              ✦
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-1 block text-xs leading-relaxed text-parchment-400">
+                          {option.description}
+                        </span>
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
             </div>
 
             <button
-              className="btn-primary w-full text-lg py-3"
+              type="button"
+              className="btn-primary w-full py-3 text-base sm:text-lg"
               onClick={handleGenerate}
-              disabled={loading}
+              disabled={busy || !selectedHero}
+              aria-describedby={!selectedHero ? 'generate-needs-hero' : undefined}
             >
-              {loading ? (
+              {working?.kind === 'generate' ? (
                 <span className="flex items-center justify-center gap-2">
-                  <span className="inline-block animate-spin">🎲</span> The DM is weaving your world...
+                  <span aria-hidden="true" className="inline-block animate-spin">
+                    🎲
+                  </span>
+                  The DM is weaving your world…
                 </span>
               ) : (
-                '🎲 Generate World & Begin Adventure'
+                'Forge World & Begin Adventure'
               )}
             </button>
 
-            {loading && (
-              <div className="space-y-2 animate-fade-in">
-                <div className="skeleton h-3 rounded w-3/4" />
-                <div className="skeleton h-3 rounded w-full" />
-                <div className="skeleton h-3 rounded w-5/6" />
+            {!selectedHero && heroStatus === 'loaded' && (
+              <p id="generate-needs-hero" className="text-center text-sm text-parchment-500">
+                Choose a hero above to forge a world for them.
+              </p>
+            )}
+
+            {working?.kind === 'generate' && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="animate-fade-in space-y-3 rounded-lg border border-arcane-700/50 bg-arcane-900/30 p-4"
+              >
+                <p className="text-sm text-parchment-300">
+                  Mapping regions, factions and the first threads of your campaign…
+                </p>
+                <div className="space-y-2" aria-hidden="true">
+                  <div className="skeleton h-3 w-3/4 rounded" />
+                  <div className="skeleton h-3 w-full rounded" />
+                  <div className="skeleton h-3 w-5/6 rounded" />
+                </div>
               </div>
             )}
-          </>
-        )}
-
-        {error && (
-          <div className="bg-blood-700/40 border border-blood-500 rounded-lg p-3 text-parchment-200 text-sm animate-scale-in">
-            {error}
           </div>
         )}
 
-        {!characterId && (
-          <p className="text-center text-parchment-500 text-sm">
-            <a href="/character/new" className="text-arcane-400 underline">Create a character first</a>
-          </p>
+        {/* ---- Shared error banner ---- */}
+        {error && (
+          <div
+            role="alert"
+            className="mt-4 animate-scale-in rounded-lg border border-blood-500/80 bg-blood-900/40 p-3 sm:p-4"
+          >
+            <p className="text-sm text-parchment-100">{error.message}</p>
+            {error.hint && <p className="mt-1 text-xs text-parchment-400">{error.hint}</p>}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {mode === 'generate' && !busy && (
+                <button
+                  type="button"
+                  onClick={handleGenerate}
+                  className="btn-primary px-4 py-1.5 text-sm"
+                >
+                  Try Again
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                className="btn-secondary px-4 py-1.5 text-sm"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
         )}
-      </div>
+      </section>
     </div>
   )
 }
