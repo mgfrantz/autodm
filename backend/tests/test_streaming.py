@@ -77,14 +77,10 @@ def mock_action_stream_llm():
     """Patch all LLM-calling functions in the /action/stream endpoint."""
     from unittest.mock import AsyncMock
     with patch("app.api.game.stream_narration_dspy", new=_fake_stream), \
-         patch("app.api.game._dm_actionable_narrate", new=AsyncMock(
-             return_value=("The tower glows brightly.", [])
+         patch("app.api.game._plan_game_actions", new=AsyncMock(
+             return_value=[]
          )), \
-         patch("app.api.game._resolve_skill_check", return_value={}), \
-         patch("app.api.game._detect_and_update_quests", side_effect=lambda n, gs: (gs, [])), \
-         patch("app.api.game._detect_and_update_npc_mood", side_effect=lambda n, gs: gs), \
-         patch("app.api.game._detect_and_update_game_flags", side_effect=lambda n, gs: gs), \
-         patch("app.api.game._generate_action_suggestions", return_value=[]):
+         patch("app.api.game._resolve_skill_check", return_value={}):
         yield
 
 
@@ -206,3 +202,38 @@ class TestPlayerActionStream:
                 json={"action": "look"},
             )
         assert response.status_code == 404
+
+    def test_plans_actions_before_streaming_with_check_results(self, client, db_session):
+        """Phase 1 uses the actions-only planner; the streamed narration
+        prompt carries the resolved CHECK_RESULTS, and the discarded-
+        narration path is never called."""
+        from unittest.mock import AsyncMock
+        _, _, save = _make_game_save(db_session)
+        seen_prompts = []
+
+        async def capturing_stream(*_a, **_k):
+            seen_prompts.append(_k.get("user_prompt", ""))
+            yield "You succeed."
+
+        planner = AsyncMock(return_value=[
+            {"function": "roll_dice", "label": "Perception Check",
+             "args": {"sides": 20, "modifier": 3, "dc": 15}},
+        ])
+        actionable = AsyncMock(return_value=("discarded", []))
+        with patch("app.api.game.stream_narration_dspy", new=capturing_stream), \
+             patch("app.api.game._plan_game_actions", new=planner), \
+             patch("app.api.game._dm_actionable_narrate", new=actionable):
+            response = client.post(
+                f"/api/game/{save.id}/action/stream",
+                json={"action": "I listen at the door."},
+            )
+
+        assert response.status_code == 200
+        planner.assert_awaited_once()
+        actionable.assert_not_called()
+        assert len(seen_prompts) == 1
+        assert "CHECK_RESULTS" in seen_prompts[0]
+        assert "Perception Check" in seen_prompts[0]
+        events = _parse_sse(response.text)
+        assert len(events[-1]["game_events"]) == 1
+        assert events[-1]["game_events"][0]["type"] == "dice_roll"

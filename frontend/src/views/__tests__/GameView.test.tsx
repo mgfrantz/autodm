@@ -275,6 +275,7 @@ describe('GameView', () => {
         expect.any(Function),
         expect.any(Function),
         expect.any(Function),
+        expect.any(AbortSignal),
       ),
     )
     expect(await screen.findByText(/The door groans open/i)).toBeInTheDocument()

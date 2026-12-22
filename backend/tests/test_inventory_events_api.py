@@ -114,25 +114,17 @@ def mock_action_llm(narration="You find a potion.", game_actions=None):
     with patch("app.api.game._dm_actionable_narrate", new=AsyncMock(
         return_value=(narration, game_actions or [])
     )), \
-    patch("app.api.game._resolve_skill_check", return_value={}), \
-    patch("app.api.game._detect_and_update_quests", side_effect=lambda n, gs: (gs, [])), \
-    patch("app.api.game._detect_and_update_npc_mood", side_effect=lambda n, gs: gs), \
-    patch("app.api.game._detect_and_update_game_flags", side_effect=lambda n, gs: gs), \
-    patch("app.api.game._generate_action_suggestions", return_value=[]):
+    patch("app.api.game._resolve_skill_check", return_value={}):
         yield
 
 
 @contextmanager
 def mock_stream_llm(narration="You find a potion.", game_actions=None):
     with patch("app.api.game.stream_narration_dspy", new=_fake_stream), \
-    patch("app.api.game._dm_actionable_narrate", new=AsyncMock(
-        return_value=(narration, game_actions or [])
+    patch("app.api.game._plan_game_actions", new=AsyncMock(
+        return_value=game_actions or []
     )), \
-    patch("app.api.game._resolve_skill_check", return_value={}), \
-    patch("app.api.game._detect_and_update_quests", side_effect=lambda n, gs: (gs, [])), \
-    patch("app.api.game._detect_and_update_npc_mood", side_effect=lambda n, gs: gs), \
-    patch("app.api.game._detect_and_update_game_flags", side_effect=lambda n, gs: gs), \
-    patch("app.api.game._generate_action_suggestions", return_value=[]):
+    patch("app.api.game._resolve_skill_check", return_value={}):
         yield
 
 
@@ -253,7 +245,7 @@ class TestNonStreamingInventoryEvents:
         with mock_action_llm("You drink it.", _remove(potion_id)):
             response = client.post(
                 f"/api/game/{save.id}/action",
-                json={"action": "I use the potion."},
+                json={"action": "I discard the potion."},
             )
         events = response.json()["game_events"]
         ev = [e for e in events if e["type"] == "loot"][0]

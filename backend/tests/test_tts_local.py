@@ -319,38 +319,22 @@ class TestMLXTTSClient:
 
             assert "mlx-audio" in str(exc_info.value)
 
-    def test_singleton_pattern_via_get_tts_client(self):
-        """The factory should create MLXTTSClient for mlx provider."""
-        from app.llm.tts_client import reset_tts_client
+    def test_singleton_pattern_via_get_tts_client(self, monkeypatch):
+        """The factory should create and reuse an MLX client for the MLX provider."""
+        from app.llm import tts_client
+        from app.llm.tts_config import load_config
 
-        # Reset singleton
-        reset_tts_client()
+        # The factory caches its configuration at import time. Scope both
+        # the refreshed config and the singleton to this test.
+        monkeypatch.setenv("TTS_PROVIDER", "mlx")
+        monkeypatch.setattr(tts_client, "_default_config", load_config())
+        monkeypatch.setattr(tts_client, "_tts_client_instance", None)
 
-        # Set provider to mlx
-        import os
-        old_provider = os.environ.get("TTS_PROVIDER")
-        os.environ["TTS_PROVIDER"] = "mlx"
-
-        try:
-            # Reload config
-            from app.llm.tts_config import load_config, config as _default_config
-            _config = load_config()
-
-            # Patch to avoid actual model load
-            with patch("mlx_audio.tts.utils.load_model"):
-                from app.llm.tts_client import get_tts_client
-                client = get_tts_client()
-
-                # Should be MLXTTSClient
-                assert isinstance(client, MLXTTSClient)
-                assert client.config.provider == "mlx"
-        finally:
-            # Restore
-            reset_tts_client()
-            if old_provider:
-                os.environ["TTS_PROVIDER"] = old_provider
-            else:
-                os.environ.pop("TTS_PROVIDER", None)
+        with patch("mlx_audio.tts.utils.load_model"):
+            client = tts_client.get_tts_client()
+            assert isinstance(client, MLXTTSClient)
+            assert client.config.provider == "mlx"
+            assert tts_client.get_tts_client() is client
 
     def test_speech_result_wav_format(self):
         """Synthesized SpeechResult should have WAV format."""

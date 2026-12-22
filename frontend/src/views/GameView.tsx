@@ -2,7 +2,7 @@ import MessageScroller from '../components/MessageScroller'
 import Icon, { InlineIcon, type IconName } from '../components/Icon'
 import { useState, useEffect, useRef, useCallback, lazy, Suspense, type ReactNode } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { getGameState, streamStartAdventure, streamPlayerAction, getCombatState, makeAttack, nextTurn, getWorldMap, travelToRegion, createSaveSlot, listSaveSlots, loadSaveSlot, deleteSaveSlot, getRestInfo, shortRest, longRest, getEquipmentCombatStats, getCharacterFeats, getTTSStatus, narrateLatest, cachedAudioUrl, getGameImages } from '../stores/api'
+import { fetchTurnUpdates, getGameState, streamStartAdventure, streamPlayerAction, getCombatState, makeAttack, nextTurn, getWorldMap, travelToRegion, createSaveSlot, listSaveSlots, loadSaveSlot, deleteSaveSlot, getRestInfo, shortRest, longRest, getEquipmentCombatStats, getCharacterFeats, getTTSStatus, narrateLatest, cachedAudioUrl, getGameImages } from '../stores/api'
 import { useGameStore } from '../stores/gameStore'
 import type { StoryEntry, Attack, WorldMapData, SaveSlotSummary, RestInfo, CombatActionResult, EquipmentCombatStats, CharacterFeatsResponse, SkillCheckResolution, GameEvent, GeneratedImage } from '../types'
 import SkillCheckResolutionCard from '../components/SkillCheckResolutionCard'
@@ -117,7 +117,6 @@ export default function GameView() {
 
   const { gameState, story, combatState, setGameState, setCombatState, addToStory, setStory, loading, setLoading, error, setError, autoNarrate } = useGameStore()
   const [actionInput, setActionInput] = useState('')
-  const [started, setStarted] = useState(false)
   const [streamingText, setStreamingText] = useState('')
   const [actionSuggestions, setActionSuggestions] = useState<string[]>([])
   const [skillCheckResolution, setSkillCheckResolution] = useState<SkillCheckResolution | null>(null)
@@ -181,24 +180,72 @@ export default function GameView() {
   // audio element is rendered once and its src swapped per narration.
   const [ttsConfigured, setTTSConfigured] = useState(false)
   const autoNarrateRef = useRef<HTMLAudioElement | null>(null)
+  // Streamed-turn lifecycle. One active turn at a time, identified by a
+  // token: unmount / gid change aborts its fetch and invalidates every
+  // late chunk, `done`, and post-stream refresh from the old turn.
+  const updatesRef = useRef<AbortController | null>(null)
+  const activeTurnRef = useRef<AbortController | null>(null)
+  const beginTurn = (): AbortController | null => {
+    if (activeTurnRef.current) return null
+    updatesRef.current?.abort()
+    const token = new AbortController()
+    activeTurnRef.current = token
+    return token
+  }
+  const isCurrentTurn = (token: AbortController) => activeTurnRef.current === token
+  const finishTurn = (token: AbortController) => {
+    if (activeTurnRef.current === token) activeTurnRef.current = null
+  }
+  // Chunks accumulate in a ref and flush to state at most once per frame,
+  // instead of re-rendering the whole view (and re-scrolling) per token.
+  const streamingRef = useRef('')
+  const streamRafRef = useRef<number | null>(null)
+  const cancelStreamingFlush = useCallback(() => {
+    if (streamRafRef.current !== null) {
+      cancelAnimationFrame(streamRafRef.current)
+      streamRafRef.current = null
+    }
+  }, [])
+  const scheduleStreamingFlush = useCallback(() => {
+    if (streamRafRef.current !== null) return
+    streamRafRef.current = requestAnimationFrame(() => {
+      streamRafRef.current = null
+      setStreamingText(streamingRef.current)
+    })
+  }, [])
+  const resetStreamingText = useCallback(() => {
+    cancelStreamingFlush()
+    streamingRef.current = ''
+    setStreamingText('')
+  }, [cancelStreamingFlush])
+  const appendStreamingChunk = (token: AbortController, chunk: string) => {
+    if (!isCurrentTurn(token)) return
+    streamingRef.current += chunk
+    scheduleStreamingFlush()
+  }
 
   // Load game state and combat state
   useEffect(() => {
     // StrictMode double-invokes effects in dev. Guard with an ignore flag so
     // the discarded first invocation doesn't launch a second opening-narration
-    // stream (which would interleave into the live buffer) or double-add the
-    // story log on reload.
+    // stream or double-add the story log on reload. Cleanup also aborts any
+    // in-flight turn so its chunks can't land in the remounted view.
     let ignore = false
 
     // Reset all per-game state when the game ID changes. The Zustand store
     // persists across component unmount/remount, so without this reset the
     // story array from a previous game leaks into the new one — making a fresh
     // campaign appear to "pick up from where another character left off."
+    setError(null)
+    setActionInput('')
     setStory([])
     setGameState(null)
     setCombatState(null)
-    setStarted(false)
     setLoadError(null)
+    setActionSuggestions([])
+    setSkillCheckResolution(null)
+    setGameEvents([])
+    resetStreamingText()
 
     const loadState = async () => {
       try {
@@ -214,7 +261,8 @@ export default function GameView() {
           /* no combat state available */
         }
 
-        if (state.story_log.length === 0 && !started) {
+        if (ignore) return
+        if (state.story_log.length === 0) {
           handleStart()
         } else {
           // Replace (not append) — the store was cleared above.
@@ -227,8 +275,16 @@ export default function GameView() {
     }
 
     loadState()
-    return () => { ignore = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      ignore = true
+      updatesRef.current?.abort()
+      if (activeTurnRef.current) {
+        activeTurnRef.current.abort()
+        setLoading(false)
+      }
+      activeTurnRef.current = null
+      cancelStreamingFlush()
+    }
   }, [gid, loadAttempt])
 
   // Check whether voice narration (TTS) is configured once per game. This
@@ -322,74 +378,132 @@ export default function GameView() {
   }, [gameState?.character?.id, gameState?.character?.level])
 
   const handleStart = async () => {
+    const token = beginTurn()
+    if (!token) return
+    setError(null)
     setLoading(true)
-    setStreamingText('')
+    resetStreamingText()
     setActionSuggestions([])
     try {
-      let final = ''
       await streamStartAdventure(
         gid,
-        (chunk) => { final += chunk; setStreamingText((prev) => prev + chunk) },
-        (suggestions) => { setActionSuggestions(suggestions) },
+        (chunk) => appendStreamingChunk(token, chunk),
+        (suggestions) => { if (isCurrentTurn(token)) setActionSuggestions(suggestions) },
+        token.signal,
       )
-      // Commit the narration once, OUTSIDE the state updater. React StrictMode
-      // double-invokes updater functions, so a side effect inside
-      // setStreamingText would add the entry twice (duplicate panels).
-      addToStory({ role: 'dm', content: final, timestamp: new Date().toISOString() })
-      setStreamingText('')
-      setStarted(true)
+      if (!isCurrentTurn(token)) return
+      // Commit once, only after `done` — consumeSSEStream throws on error
+      // events and truncated streams.
+      addToStory({ role: 'dm', content: streamingRef.current, timestamp: new Date().toISOString() })
+      resetStreamingText()
       maybeAutoNarrate()
-    } catch (err) {
+    } catch {
+      if (!isCurrentTurn(token)) return
+      resetStreamingText()
       setError('Failed to start adventure')
+    } finally {
+      if (isCurrentTurn(token)) {
+        setLoading(false)
+        finishTurn(token)
+      }
     }
-    setLoading(false)
   }
 
   const handleAction = async () => {
     if (!actionInput.trim() || loading) return
+    const token = beginTurn()
+    if (!token) return
     const action = actionInput.trim()
+    const optimisticEntry: StoryEntry = { role: 'player', content: action, timestamp: new Date().toISOString() }
     setActionInput('')
     setActionSuggestions([])
     setSkillCheckResolution(null)
     setGameEvents([])
     setExpandedEvents(new Set())
     setCollapsedEvents(new Set())
-    addToStory({ role: 'player', content: action, timestamp: new Date().toISOString() })
+    addToStory(optimisticEntry)
+    setError(null)
     setLoading(true)
-    setStreamingText('')
+    resetStreamingText()
     try {
-      let final = ''
+      let committed = false
+      let receivedEvents = 0
       await streamPlayerAction(
         gid,
         action,
-        (chunk) => { final += chunk; setStreamingText((prev) => prev + chunk) },
-        async (combatActive, suggestions, resolution, events) => {
-          // Check combat state after DM responds
-          if (combatActive) {
+        (chunk) => appendStreamingChunk(token, chunk),
+        async (combatActive, suggestions, resolution, events, turn) => {
+          if (!isCurrentTurn(token)) return
+          if (turn) {
+            useGameStore.getState().commitTurn(turn, optimisticEntry)
+            committed = true
+            updatesRef.current = token
+            void fetchTurnUpdates(gid, turn.id, token.signal).then((result) => {
+              const store = useGameStore.getState()
+              if (token.signal.aborted || result.turn_id !== store.lastTurn) return
+              store.applyUpdates(result)
+              setActionSuggestions(result.action_suggestions)
+            }).catch(() => {
+              // The mechanical turn is committed. The next action joins any pending analysis.
+            })
+          } else if (combatActive) {
+            // Single combat refresh for the turn, awaited by the SSE client
+            // so it cannot race the commit below.
             const combat = await getCombatState(gid)
+            if (!isCurrentTurn(token)) return
             setCombatState(combat)
+          } else {
+            setCombatState(null)
           }
           setActionSuggestions(suggestions)
           setSkillCheckResolution(resolution ?? null)
-          if (events && events.length > 0) {
-            setGameEvents(events.map(trackEvent))
+          // Keep existing event IDs, appending only the missing tail.
+          if (events && events.length > receivedEvents) {
+            const missing = events.slice(receivedEvents).map(trackEvent)
+            setGameEvents((previous) => [...previous, ...missing])
           }
         },
         (event) => {
-          // Incremental game_event SSE events — add as they arrive
-          setGameEvents((prev) => [...prev, trackEvent(event)])
+          if (!isCurrentTurn(token)) return
+          receivedEvents++
+          const tracked = trackEvent(event)
+          setGameEvents((prev) => [...prev, tracked])
         },
+        token.signal,
       )
-      addToStory({ role: 'dm', content: final, timestamp: new Date().toISOString() })
-      setStreamingText('')
-      // Refresh combat state after action
-      const combat = await getCombatState(gid)
-      setCombatState(combat)
+      if (!isCurrentTurn(token)) return
+      if (!committed) addToStory({ role: 'dm', content: streamingRef.current, timestamp: new Date().toISOString() })
+      resetStreamingText()
       maybeAutoNarrate()
-    } catch (err) {
+    } catch {
+      if (!isCurrentTurn(token)) return
+      resetStreamingText()
+      setActionSuggestions([])
+      setSkillCheckResolution(null)
+      setGameEvents([])
+      // A commit can succeed even if the terminal event is lost. Restore
+      // the saved story independently of the combat endpoint.
+      try {
+        const [state, combat] = await Promise.all([
+          getGameState(gid), getCombatState(gid).catch(() => null),
+        ])
+        if (!isCurrentTurn(token)) return
+        setGameState(state)
+        setStory(state.story_log as StoryEntry[])
+        setCombatState(combat)
+      } catch {
+        if (isCurrentTurn(token)) {
+          setStory(useGameStore.getState().story.filter((entry) => entry !== optimisticEntry))
+        }
+      }
+      if (!isCurrentTurn(token)) return
       setError('The DM falters... (error processing action)')
+    } finally {
+      if (isCurrentTurn(token)) {
+        setLoading(false)
+        finishTurn(token)
+      }
     }
-    setLoading(false)
   }
 
   const handleAttack = async (attackerId: string, targetId: string, attack: Attack) => {

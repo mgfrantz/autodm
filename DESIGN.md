@@ -34,6 +34,17 @@ A browser-based single-player DnD game where an LLM acts as the Dungeon Master. 
 - Context management: maintains session history + world state + character state
 - Prompt engineering for DM persona, tone, and rule adherence
 
+### Streamed player turns
+
+A streamed turn waits for one model call when an exact command resolves locally, or two when it needs the DSPy planner. These counts exclude retries and unfinished analysis from the previous turn.
+
+1. Join any unfinished analysis for this save. Build bounded campaign context from the rolling summary, recent entries and relevant history.
+2. Route unambiguous commands against the current character and encounter. Send ambiguous actions to the structured planner. Validate both sources against the tool registry before running the engine. Store the mechanical actions and results alongside the DM story entry.
+3. Stream narration based on resolved outcomes. Commit the story, mechanical state, character changes and pending analysis ID together. A conflicting write or empty narration produces an SSE error. The terminal event carries committed story entries, combat state, character changes and game state for a single Zustand update.
+4. After the response, analyze quests, NPC reactions, flags and suggestions and roll the summary forward when needed. The browser requests the result at `POST /api/game/{game_id}/turns/{turn_id}/updates` without blocking input. It discards stale results. A worker-local lock joins concurrent requests. A conditional database write prevents duplicate application across workers. A pending marker allows the next request to resume interrupted work.
+
+The streamed path releases database sessions during inference. Timing logs measure planning, first chunk and time to mechanical commit. The non-streaming action endpoint still returns suggestions inline.
+
 ## Game Flow
 
 ```
@@ -113,3 +124,21 @@ dnd-llm-game/
 ├── DESIGN.md
 └── AGENTS.md
 ```
+
+## Story persistence and replay
+
+Each game appends its events to `story_entries`, indexed by game and entry ID.
+The original JSON payload preserves timestamps, tool arguments, and results.
+Role and content are separate projections for prompt and media queries.
+Streaming writes both entries in the same transaction as the conditional
+character and game updates. Periodic summaries fetch text through the
+committed turn boundary. Ordinary prompts fetch a recent window and up to
+eight older candidates per relevant slot. Substring matching can still scan
+older text within the game.
+
+Startup migrates legacy arrays transactionally and retains malformed data
+for repair. Back up SQLite before upgrading. Older application versions
+cannot read migrated history. Full state and save slots retain the JSON
+array format. Restoring a slot replaces its entries, so restart pagination
+after a restore. Use `GET /api/game/{game_id}/story?after=0&limit=50`
+and pass the returned `next_cursor` as `after` until it is null.

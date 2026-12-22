@@ -66,7 +66,7 @@ class TestActionSuggestionsModule:
 
         result = action_suggestions_module(narration=narration)
 
-        # Module returns raw results; filtering happens in _generate_action_suggestions helper
+        # Module returns raw results; filtering happens in _extract_action_suggestions
         assert result.action_suggestions == [
             "Ask the guard",
             "",
@@ -87,81 +87,51 @@ class TestActionSuggestionsModule:
 
 
 class TestActionSuggestionsHelper:
-    """Tests for the _generate_action_suggestions helper in game.py."""
+    """Tests for the _extract_action_suggestions helper in game.py."""
 
-    @pytest.mark.asyncio
-    async def test_generate_action_suggestions_integration(self):
-        """Test the _generate_action_suggestions helper function."""
-        # Import here to avoid circular imports
-        from app.api.game import _generate_action_suggestions
+    def test_extracts_suggestions_from_prediction(self):
+        """Test that suggestions are extracted from a turn-updates prediction."""
+        from app.api.game import _extract_action_suggestions
+        import dspy
 
-        with patch("app.api.game.ensure_dspy_configured"), \
-             patch("app.api.game.get_action_suggestions_module") as mock_get_module:
+        result = dspy.Prediction(action_suggestions=[
+            "Attack the goblin",
+            "Talk to the merchant",
+            "Search the chest",
+        ])
 
-            mock_module = MagicMock()
-            mock_result = MagicMock()
-            mock_result.action_suggestions = [
-                "Attack the goblin",
-                "Talk to the merchant",
-                "Search the chest",
-            ]
-            mock_module.return_value = mock_result
-            mock_get_module.return_value = mock_module
+        assert _extract_action_suggestions(result) == [
+            "Attack the goblin",
+            "Talk to the merchant",
+            "Search the chest",
+        ]
 
-            narration = "A goblin stands guard while a merchant watches nervously. A chest sits behind them."
+    def test_extracts_no_suggestions_when_absent(self):
+        """Test that a missing field yields an empty list."""
+        from app.api.game import _extract_action_suggestions
+        import dspy
 
-            suggestions = _generate_action_suggestions(narration)
+        assert _extract_action_suggestions(dspy.Prediction()) == []
 
-            assert suggestions == [
-                "Attack the goblin",
-                "Talk to the merchant",
-                "Search the chest",
-            ]
-            mock_module.assert_called_once_with(narration=narration)
+    def test_strips_whitespace_and_filters_empty(self):
+        """Test that suggestions are stripped and empty ones dropped."""
+        from app.api.game import _extract_action_suggestions
+        import dspy
 
-    @pytest.mark.asyncio
-    async def test_generate_action_suggestions_exception(self):
-        """Test that _generate_action_suggestions returns empty list on exception."""
-        from app.api.game import _generate_action_suggestions
+        result = dspy.Prediction(action_suggestions=[
+            "  Attack the goblin  ",
+            "\tTalk to the merchant\n",
+            "Search the chest",
+            "",
+            "   ",
+            None,
+        ])
 
-        with patch("app.api.game.ensure_dspy_configured"), \
-             patch("app.api.game.get_action_suggestions_module") as mock_get_module:
-
-            mock_get_module.side_effect = Exception("LLM error")
-
-            narration = "Test narration"
-
-            suggestions = _generate_action_suggestions(narration)
-
-            assert suggestions == []
-
-    @pytest.mark.asyncio
-    async def test_generate_action_suggestions_strips_whitespace(self):
-        """Test that suggestions are stripped of leading/trailing whitespace."""
-        from app.api.game import _generate_action_suggestions
-
-        with patch("app.api.game.ensure_dspy_configured"), \
-             patch("app.api.game.get_action_suggestions_module") as mock_get_module:
-
-            mock_module = MagicMock()
-            mock_result = MagicMock()
-            mock_result.action_suggestions = [
-                "  Attack the goblin  ",
-                "\tTalk to the merchant\n",
-                "Search the chest",
-            ]
-            mock_module.return_value = mock_result
-            mock_get_module.return_value = mock_module
-
-            narration = "Test narration"
-
-            suggestions = _generate_action_suggestions(narration)
-
-            assert suggestions == [
-                "Attack the goblin",
-                "Talk to the merchant",
-                "Search the chest",
-            ]
+        assert _extract_action_suggestions(result) == [
+            "Attack the goblin",
+            "Talk to the merchant",
+            "Search the chest",
+        ]
 
 
 class TestActionSuggestionsSignature:

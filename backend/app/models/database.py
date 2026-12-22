@@ -1,13 +1,15 @@
 """
 Database setup and session management.
 """
+import json
+import logging
 import os
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, insert, update
 from sqlalchemy.orm import sessionmaker
 
-from app.models.models import Base
+from app.models.models import Base, GameSave, StoryEntry
 
 # Default to backend/data/dnd_game.db, resolved from this file so the location
 # is independent of the process working directory. Override via DATABASE_URL.
@@ -23,6 +25,25 @@ def init_db():
     if DATABASE_URL == f"sqlite:///{_DEFAULT_DB_PATH}":
         _DEFAULT_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    # Old rows and their replacement entries change in the same transaction.
+    with SessionLocal.begin() as db:
+        for save in db.query(GameSave).filter(GameSave.legacy_story.notin_(["[]", ""])):
+            try:
+                entries = json.loads(save.legacy_story)
+                if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+                    raise ValueError
+            except ValueError:
+                logging.error("Skipping malformed legacy story for game %s", save.id)
+                continue
+            claimed = db.execute(
+                update(GameSave)
+                .where(GameSave.id == save.id, GameSave.legacy_story == save.legacy_story)
+                .values(legacy_story="[]", updated_at=GameSave.updated_at)
+            )
+            if claimed.rowcount and entries:
+                db.execute(insert(StoryEntry), [
+                    dict(game_id=save.id, **StoryEntry.values(entry)) for entry in entries
+                ])
 
 
 def get_db():

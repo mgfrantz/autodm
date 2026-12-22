@@ -59,6 +59,7 @@ def mock_game_llm_calls():
     """
     ctx_mgr = MagicMock()
     ctx_mgr.build_context.return_value = "Recent events."
+    ctx_mgr.saved_context.return_value = "Recent events."
     ctx_mgr.should_summarize.return_value = False
 
     # Mock modules that return safe default predictions.
@@ -66,13 +67,12 @@ def mock_game_llm_calls():
     mock_dm_actionable = _mock_module(
         dspy.Prediction(narration="The door creaks.", game_actions=[])
     )
-    mock_quests = _mock_module(dspy.Prediction(
+    mock_action_planner = _mock_module(dspy.Prediction(game_actions=[]))
+    mock_turn_updates = _mock_module(dspy.Prediction(
         quests_offered=[], quests_completed=[], quests_failed=[],
-        information_revealed=[],
+        information_revealed=[], npc_mood_changes=[],
+        flags_to_set=[], flags_to_clear=[], action_suggestions=[],
     ))
-    mock_npc_mood = _mock_module(dspy.Prediction(npc_mood_changes=[]))
-    mock_flags = _mock_module(dspy.Prediction(flags_to_set=[], flags_to_clear=[]))
-    mock_suggestions = _mock_module(dspy.Prediction(action_suggestions=[]))
     mock_skill_check = _mock_module(dspy.Prediction(
         success=False, degree="failure", stat_changes={}, items_gained=[],
         experience_gained=0, narrative_notes="",
@@ -80,12 +80,9 @@ def mock_game_llm_calls():
 
     with patch("app.api.game.ensure_dspy_configured"), \
          patch("app.api.game.get_dm_narration_module", return_value=mock_dm_narration), \
-         patch("app.api.game.get_dm_actionable_narration_module", return_value=mock_dm_actionable), \
+         patch("app.api.game.get_action_planner_module", return_value=mock_action_planner), \
          patch("app.api.game.stream_narration_dspy", new=_fake_stream), \
-         patch("app.api.game.get_quest_detection_module", return_value=mock_quests), \
-         patch("app.api.game.get_npc_mood_detection_module", return_value=mock_npc_mood), \
-         patch("app.api.game.get_game_flags_detection_module", return_value=mock_flags), \
-         patch("app.api.game.get_action_suggestions_module", return_value=mock_suggestions), \
+         patch("app.api.game.get_turn_updates_module", return_value=mock_turn_updates), \
          patch("app.api.game.get_skill_check_resolver_module", return_value=mock_skill_check), \
          patch("app.api.game.get_context_manager", return_value=ctx_mgr):
         yield

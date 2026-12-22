@@ -365,12 +365,13 @@ class TestStorySummaryModule:
         assert result.current_act == 1
 
 
-class TestSummarizeStoryGracefulFallback:
-    """ContextManager.summarize_story must degrade gracefully on DSPy failure."""
+class TestSummarizeStoryFailure:
+    """On DSPy failure summarize_story must not fabricate/advance a summary."""
 
     @pytest.mark.asyncio
-    async def test_module_failure_yields_empty_summary(self):
-        """When the DSPy module raises, summarize_story still returns a summary."""
+    async def test_module_failure_without_existing_summary_raises(self):
+        """With no prior summary, a failure raises instead of returning an
+        empty summary that would advance entries_summarized."""
         cm = ContextManager()
 
         mock_module = Mock()
@@ -379,10 +380,29 @@ class TestSummarizeStoryGracefulFallback:
         with patch("app.engine.context.ensure_dspy_configured"), \
              patch("app.engine.context.get_story_summary_module", return_value=mock_module):
             story_log = [{"role": "dm", "content": f"Entry {i}"} for i in range(25)]
-            summary = await cm.summarize_story(story_log, None)
+            with pytest.raises(RuntimeError):
+                await cm.summarize_story(story_log, None)
 
-        # Graceful empty fallback — no crash, sensible defaults
-        assert summary.summary == ""
-        assert summary.npcs_met == []
-        assert summary.current_act == 1
-        assert summary.entries_summarized == 25
+    @pytest.mark.asyncio
+    async def test_module_failure_returns_existing_summary(self):
+        """With a prior summary, a failure returns it unchanged so callers
+        can safely persist it without losing unsummarized history."""
+        cm = ContextManager()
+        existing = StorySummary(
+            summary="Prior events.",
+            npcs_met=["Aldric - wizard"],
+            key_locations=[],
+            active_quests=[],
+            completed_quests=[],
+            current_act=1,
+            last_summarized_at="2025-01-01",
+            entries_summarized=10,
+            summary_created_at="2025-01-01",
+        )
+        mock_module = Mock()
+        mock_module.forward = Mock(side_effect=RuntimeError("LM down"))
+
+        with patch("app.engine.context.ensure_dspy_configured"), \
+             patch("app.engine.context.get_story_summary_module", return_value=mock_module):
+            story_log = [{"role": "dm", "content": f"Entry {i}"} for i in range(25)]
+            assert await cm.summarize_story(story_log, existing) is existing

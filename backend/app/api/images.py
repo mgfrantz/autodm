@@ -68,21 +68,6 @@ def _persist(save: GameSave, game_state: dict, db: Session) -> None:
     db.commit()
 
 
-def _story_log(save: GameSave) -> list[dict]:
-    try:
-        return json.loads(save.story_log)
-    except (json.JSONDecodeError, TypeError):
-        return []
-
-
-def _latest_dm_narration(story_log: list[dict]) -> str:
-    """Return the most recent DM narration entry, or empty string."""
-    for entry in reversed(story_log):
-        if entry.get("role") in ("dm", "assistant") and entry.get("content"):
-            return entry["content"]
-    return ""
-
-
 def _images(game_state: dict) -> list[dict[str, Any]]:
     """Get (or init) the cached images list from game_state."""
     images = game_state.get("images")
@@ -173,8 +158,7 @@ async def generate_scene_image(game_id: int, db: Session = Depends(get_db)):
         raise _not_configured()
 
     game_state = _game_state(save)
-    story_log = _story_log(save)
-    narration = _latest_dm_narration(story_log)
+    narration = save.latest_narration()
     char = save.character
 
     prompt = build_scene_prompt(

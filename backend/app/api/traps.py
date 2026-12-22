@@ -384,18 +384,11 @@ def _save_traps(game: GameSave, instances: List[TrapInstance]) -> None:
 
 def _log_to_story(game: GameSave, message: str) -> None:
     """Add a message to the story log."""
-    try:
-        story = json.loads(game.story_log or "[]")
-    except (TypeError, json.JSONDecodeError):
-        story = []
-
-    entry = {
+    game.append_story({
         "type": "system",
         "content": message,
         "timestamp": utcnow().isoformat(),
-    }
-    story.append(entry)
-    game.story_log = json.dumps(story)
+    })
 
 
 # ============================================================================
