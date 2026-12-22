@@ -2,18 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-/*
- * AutoDM design foundation
- *
- * Dark illustrated fantasy campaign book: ink-dark parchment, crimson for
- * primary actions, antique gold for accents, restrained ornament.
- *
- * This file owns the shared primitives used across every view:
- *   .btn-primary  .btn-secondary  .panel  .panel-hover  .input-field
- *   .title-fantasy  .view-enter  .skeleton
- * Existing class names are part of the app's API and must not change.
- */
-
 @layer base {
   :root {
     color-scheme: dark;
@@ -26,15 +14,7 @@
   }
 
   body {
-    @apply min-h-screen bg-parchment-900 font-body text-parchment-100 antialiased;
-    /* Subtle textured page: warm candlelight at the top, a faint crimson
-       vignette, and a fine monochrome grain over the parchment ink. */
-    background-image:
-      radial-gradient(120% 70% at 50% -20%, rgba(212, 175, 55, 0.07), transparent 62%),
-      radial-gradient(90% 60% at 100% 0%, rgba(122, 21, 21, 0.16), transparent 68%),
-      radial-gradient(85% 55% at 0% 100%, rgba(74, 59, 138, 0.09), transparent 65%),
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
-    background-repeat: no-repeat, no-repeat, no-repeat, repeat;
+    @apply min-h-screen bg-background font-body text-foreground antialiased;
     text-rendering: optimizeLegibility;
     -webkit-tap-highlight-color: transparent;
   }
@@ -44,7 +24,7 @@
   h2,
   h3,
   h4 {
-    @apply text-balance;
+    @apply text-balance font-semibold tracking-tight;
   }
 
   summary {
@@ -52,7 +32,7 @@
   }
 
   ::selection {
-    background-color: rgba(212, 175, 55, 0.3);
+    background-color: theme('colors.primary.DEFAULT / 30%');
     color: theme('colors.parchment.50');
   }
 
@@ -66,7 +46,7 @@
   input[type='checkbox'],
   input[type='radio'],
   progress {
-    accent-color: theme('colors.blood.500');
+    accent-color: theme('colors.primary.DEFAULT');
   }
 
   /* Themed scrollbar */
@@ -98,52 +78,40 @@
   input[type='range']::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    @apply h-5 w-5 rounded-full border-2 border-parchment-200 bg-blood-600 shadow-md shadow-black/40 transition-colors;
+    @apply h-5 w-5 rounded-full border-2 border-parchment-200 bg-primary transition-colors;
   }
   input[type='range']::-webkit-slider-thumb:hover {
-    @apply bg-blood-500;
+    @apply bg-gold-300;
   }
   input[type='range']::-moz-range-thumb {
-    @apply h-5 w-5 rounded-full border-2 border-parchment-200 bg-blood-600 shadow-md shadow-black/40;
+    @apply h-5 w-5 rounded-full border-2 border-parchment-200 bg-primary;
   }
 }
 
 @layer components {
-  /* Primary action: crimson wax-seal button with a warm, readable label. */
+  .btn-primary, .btn-secondary {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-blood-500/60 bg-blood-600 px-6 py-2 font-semibold text-parchment-50 shadow-sm shadow-blood-950/40 transition-colors duration-200 hover:border-blood-400/70 hover:bg-blood-500 hover:shadow-lg hover:shadow-blood-950/50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-blood-500/60 disabled:hover:bg-blood-600 disabled:hover:shadow-sm disabled:active:scale-100;
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 focus-visible:ring-offset-2 focus-visible:ring-offset-parchment-900;
+    @apply border-transparent bg-primary text-primary-foreground font-semibold enabled:hover:bg-gold-200;
   }
-
-  /* Secondary action: raised leather panel with a gold hover accent. */
+  a.btn-primary:hover {
+    @apply bg-gold-200;
+  }
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-parchment-600/70 bg-parchment-800 px-6 py-2 font-semibold text-parchment-100 shadow-sm shadow-black/20 transition-colors duration-200 hover:border-gold-500/50 hover:bg-parchment-700 hover:text-parchment-50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-parchment-600/70 disabled:hover:bg-parchment-800 disabled:active:scale-100;
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 focus-visible:ring-offset-2 focus-visible:ring-offset-parchment-900;
+    @apply border-border bg-muted text-foreground hover:bg-parchment-700;
   }
-
-  /* Campaign-book card: a page of parchment with a hairline top highlight. */
   .panel {
-    @apply rounded-xl border border-parchment-700/80 bg-parchment-800/70 p-4 text-parchment-100 transition-colors sm:p-6;
-    background-image: linear-gradient(180deg, rgba(253, 251, 247, 0.025), transparent 8rem);
-    box-shadow:
-      inset 0 1px 0 rgba(253, 251, 247, 0.04),
-      0 20px 40px -28px rgba(0, 0, 0, 0.9);
+    @apply rounded-xl border border-border bg-card p-4 text-foreground sm:p-6;
   }
-
-  /* Interactive card variant with lift-on-hover */
   .panel-hover {
-    @apply transition-colors duration-200 hover:-translate-y-0.5 hover:border-gold-600/40 hover:bg-parchment-800 hover:shadow-xl hover:shadow-black/30 focus-visible:border-gold-500/60;
-    transition-property: color, background-color, border-color, box-shadow, transform;
+    @apply transition-colors hover:border-parchment-600 hover:bg-muted;
   }
-
-  /* Form control: ink-well input with a gold focus ring. */
   .input-field {
-    @apply min-w-0 rounded-lg border border-parchment-600/80 bg-parchment-950/50 px-4 py-2 text-base text-parchment-100 shadow-inner shadow-black/20 transition-colors duration-150 placeholder:text-parchment-400 hover:border-parchment-500 focus:border-gold-500/70 focus:bg-parchment-950/70 focus:outline-none focus:ring-2 focus:ring-gold-400/40 disabled:cursor-not-allowed disabled:opacity-60;
+    @apply min-w-0 rounded-lg border border-parchment-600 bg-background px-3 py-2 text-base text-foreground transition-colors placeholder:text-parchment-500 focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-60;
   }
-
-  /* Section heading with a responsive campaign-book scale. */
   .title-fantasy {
-    @apply font-fantasy text-2xl font-semibold leading-tight tracking-wide text-parchment-100 sm:text-3xl;
+    @apply text-lg font-semibold leading-tight tracking-tight text-foreground sm:text-xl;
   }
 }
 

@@ -1,3 +1,4 @@
+import MessageScroller from '../components/MessageScroller'
 import Icon, { InlineIcon, type IconName } from '../components/Icon'
 import { useState, useEffect, useRef, useCallback, lazy, Suspense, type ReactNode } from 'react'
 import { useParams, Link } from 'react-router-dom'
@@ -173,7 +174,7 @@ export default function GameView() {
   // Latest cached scene illustration for this game (reused, never generated
   // here) so the story view can show contextual artwork for free.
   const [sceneImage, setSceneImage] = useState<GeneratedImage | null>(null)
-  const storyEndRef = useRef<HTMLDivElement>(null)
+  const promptRef = useRef<HTMLTextAreaElement>(null)
 
   // Voice narration (TTS) auto-narration state. `ttsConfigured` is fetched
   // once per game so we know whether auto-narration can do anything. The
@@ -277,11 +278,6 @@ export default function GameView() {
       /* non-fatal: narration synthesis is best-effort */
     }
   }, [autoNarrate, ttsConfigured, gid])
-
-  // Auto-scroll to bottom
-  useEffect(() => {
-    storyEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [story, streamingText])
 
   // Fetch equipment-derived combat stats (AC, weapon attacks) once the
   // character is known. These reflect the character's equipped gear.
@@ -753,7 +749,7 @@ export default function GameView() {
       )}
 
       {/* Main Story Panel */}
-      <div className={`flex flex-col min-w-0 ${inCombat ? 'lg:flex-[2]' : 'flex-1'}`}>
+      <div className={`flex flex-col min-w-0 ${inCombat ? 'lg:flex-[2]' : 'lg:flex-1 h-[calc(100dvh-1rem)] sm:h-[calc(100dvh-2rem)] lg:sticky lg:top-4'}`}>
         {/* Header */}
         <header className="flex items-center justify-between mb-3 gap-2">
           <Link to="/" className="text-parchment-400 hover:text-parchment-200 text-sm shrink-0 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-arcane-400 px-1 -ml-1">
@@ -763,7 +759,7 @@ export default function GameView() {
             {gameState.world.name}
           </h1>
           <button
-            className="btn-primary text-xs sm:text-sm px-2.5 sm:px-3 py-1.5 shrink-0"
+            className="btn-secondary text-xs sm:text-sm px-2.5 sm:px-3 py-1.5 shrink-0"
             onClick={() => setSidebarOpen((v) => !v)}
             title="Open character sheet & tools"
             aria-expanded={sidebarOpen}
@@ -776,7 +772,7 @@ export default function GameView() {
             sheet lives in the sidebar, but these essentials stay readable
             beside the story (and above the fold on mobile, where the sidebar
             stacks below the log). */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-3 text-xs" aria-label="Adventure status">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-3 text-xs lg:hidden" aria-label="Adventure status">
           <div className="flex items-center gap-1.5 bg-parchment-800/80 border border-parchment-700 rounded-full pl-2 pr-2.5 py-1 shrink-0" title="Hit points">
             <span className="text-blood-400" aria-hidden="true">❤</span>
             <div className="w-10 sm:w-14 h-1.5 bg-parchment-900 rounded-full overflow-hidden">
@@ -844,26 +840,19 @@ export default function GameView() {
           </button>
         )}
 
-        {/* Story Log */}
-        <div
-          className="panel p-3 sm:p-6 flex-1 overflow-y-auto overflow-x-hidden mb-4 min-h-[45vh] max-h-[65vh] lg:max-h-[calc(100vh-14rem)]"
-          role="log"
-          aria-live="polite"
-          aria-label="Adventure log"
-        >
-          <div className="space-y-4">
+        <MessageScroller key={gid} compact={Boolean(inCombat)}>
             {story.map((entry, i) => (
               <article
                 key={`${entry.timestamp}-${i}`}
-                className={`rounded-lg p-3 sm:p-4 animate-slide-up ${
+                className={`animate-fade-in ${
                   entry.role === 'dm'
-                    ? 'bg-parchment-900/60 border-l-4 border-arcane-500'
+                    ? 'text-foreground'
                     : entry.role === 'system'
-                    ? 'bg-parchment-900/60 border-l-4 border-amber-500'
-                    : 'bg-blood-700/30 border-l-4 border-blood-500 ml-4 sm:ml-8'
+                    ? 'border-l-2 border-parchment-600 pl-4'
+                    : 'ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-sm bg-muted px-4 py-3'
                 }`}
               >
-                <div className="text-xs text-parchment-500 mb-1 font-semibold uppercase tracking-wide">
+                <div className="text-sm text-primary mb-2 font-medium">
                   {entry.role === 'dm' ? <><InlineIcon name="sword" /> Dungeon Master</>
                     : entry.role === 'system' ? <><InlineIcon name="info" /> System</>
                     : <><InlineIcon name="user" /> Player</>}
@@ -883,8 +872,8 @@ export default function GameView() {
             ))}
             {/* Live-streaming DM narration */}
             {streamingText && (
-              <div className="rounded-lg p-3 sm:p-4 bg-parchment-900/60 border-l-4 border-arcane-500">
-                <div className="text-xs text-parchment-500 mb-1 font-semibold uppercase tracking-wide">
+              <div className="text-foreground">
+                <div className="text-sm text-primary mb-2 font-medium">
                   <InlineIcon name="sword" /> Dungeon Master
                   <span className="ml-2 text-arcane-400 animate-pulse">typing...</span>
                 </div>
@@ -939,27 +928,31 @@ export default function GameView() {
                 />
               )
             })}
-            <div ref={storyEndRef} />
-          </div>
-        </div>
+        </MessageScroller>
 
-        {/* Action composer — sticky so it stays reachable while reading or
-            scrolling the sheet on small screens. Replaced by the combat strip
-            during combat. */}
+        {/* Keep the composer outside the scrolling log. */}
         {!inCombat && (
           <form
-            className="panel p-3 sm:p-6 sticky bottom-2 z-20 bg-parchment-800/95 backdrop-blur border-parchment-600/60"
+            className="panel shrink-0 p-3 sm:p-4 focus-within:border-ring/70"
             onSubmit={(e) => { e.preventDefault(); handleAction() }}
             aria-label="Take an action"
           >
             <label htmlFor="action-input" className="sr-only">What do you do?</label>
-            <div className="flex items-stretch gap-2">
-              <input
+            <div className="flex items-start gap-2">
+              <textarea
+                ref={promptRef}
                 id="action-input"
-                className="input-field flex-1 min-w-0 text-sm sm:text-base"
+                rows={2}
+                className="min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-base placeholder:text-muted-foreground focus:outline-none"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    e.currentTarget.form?.requestSubmit()
+                  }
+                }}
                 value={actionInput}
                 onChange={(e) => setActionInput(e.target.value)}
-                placeholder="What do you do? (e.g., 'I examine the door')"
+                placeholder="What do you do?"
                 disabled={loading}
                 autoComplete="off"
               />
@@ -968,7 +961,7 @@ export default function GameView() {
                 className="btn-primary px-3 sm:px-6 shrink-0 text-sm sm:text-base"
                 disabled={loading || !actionInput.trim()}
               >
-                Act
+                <InlineIcon name="send" /> Act
               </button>
             </div>
             {/* Quick Actions - AI Suggestions + Static */}
@@ -980,8 +973,8 @@ export default function GameView() {
                     <button
                       type="button"
                       key={`ai-${idx}`}
-                      onClick={() => { setActionInput(suggestion); setActionSuggestions([]) }}
-                      className="text-xs bg-arcane-700 hover:bg-arcane-600 text-arcane-100 px-3 py-1 rounded-full transition-all duration-200 hover:-translate-y-0.5 active:scale-95 border border-arcane-500/50 max-w-full truncate"
+                      onClick={() => { setActionInput(suggestion); setActionSuggestions([]); promptRef.current?.focus() }}
+                      className="max-w-full truncate rounded-full border border-parchment-600/70 px-3 py-1.5 text-xs text-parchment-300 transition-colors hover:bg-muted hover:text-foreground"
                       title={`AI-suggested action: ${suggestion}`}
                     >
                       <InlineIcon name="sparkles" /> {suggestion}
@@ -994,8 +987,8 @@ export default function GameView() {
                 <button
                   type="button"
                   key={q}
-                  onClick={() => setActionInput(q)}
-                  className="text-xs bg-parchment-700 hover:bg-parchment-600 text-parchment-300 px-3 py-1 rounded-full transition-all duration-200 hover:-translate-y-0.5 active:scale-95"
+                  onClick={() => { setActionInput(q); promptRef.current?.focus() }}
+                  className="max-w-full truncate rounded-full border border-parchment-600/70 px-3 py-1.5 text-xs text-parchment-300 transition-colors hover:bg-muted hover:text-foreground"
                 >
                   {q}
                 </button>

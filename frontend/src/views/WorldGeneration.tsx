@@ -121,7 +121,7 @@ function InlineError({ message, onRetry }: { message: string; onRetry: () => voi
   return (
     <div role="alert" className="rounded-lg border border-blood-700/70 bg-blood-900/30 p-4">
       <p className="text-parchment-200">{message}</p>
-      <p className="mt-1 text-sm text-parchment-400">Is the backend running?</p>
+      <p className="mt-1 text-sm text-parchment-400">Check your connection and try again.</p>
       <button type="button" onClick={onRetry} className="btn-secondary mt-3 w-full py-1.5 text-sm sm:w-auto">
         Retry
       </button>
@@ -330,7 +330,7 @@ export default function WorldGeneration() {
               <div className="mb-3 flex items-center gap-3 rounded-lg border border-gold-400/40 bg-parchment-900/70 p-3">
                 <div
                   aria-hidden="true"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-gold-400/50 bg-gradient-to-br from-blood-600 to-arcane-700 font-fantasy text-lg text-parchment-50"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-gold-400/50 bg-gold-900 font-semibold text-lg text-primary"
                 >
                   {selectedHero.name.charAt(0).toUpperCase()}
                 </div>

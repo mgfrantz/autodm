@@ -234,6 +234,28 @@ describe('GameView', () => {
     expect(screen.getByText('System')).toBeInTheDocument()
   })
 
+  it('lets the player edit a suggestion and use Shift+Enter without sending', async () => {
+    renderGameView()
+    const input = await screen.findByLabelText(/What do you do/i)
+    fireEvent.click(screen.getByText('Look around'))
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('Look around')
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    expect(streamPlayerAction).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(streamPlayerAction).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers a way back to the latest turn when reading earlier messages', async () => {
+    renderGameView()
+    const log = await screen.findByRole('log')
+    Object.defineProperties(log, { scrollHeight: { value: 900 }, clientHeight: { value: 300 } })
+    fireEvent.scroll(log, { target: { scrollTop: 40 } })
+    fireEvent.click(screen.getByRole('button', { name: 'Latest turn' }))
+    expect(log.scrollTop).toBeGreaterThanOrEqual(600)
+    expect(log).toHaveFocus()
+  })
+
   it('submits an action from the labelled composer', async () => {
     renderGameView()
     await screen.findByText(/You stand at the edge/)

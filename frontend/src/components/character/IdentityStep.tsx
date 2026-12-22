@@ -81,7 +81,7 @@ export default function IdentityStep({
                 onClick={() => update('race', r)}
                 className={`py-2 px-1 min-h-[2.5rem] rounded-lg text-sm transition-all duration-200
                   ${selected
-                    ? 'bg-blood-600 text-parchment-50 shadow-md shadow-blood-900/40'
+                    ? 'bg-gold-900 border-gold-500 text-gold-200 ring-1 ring-inset ring-gold-500'
                     : 'bg-parchment-700 text-parchment-300 hover:bg-parchment-600 hover:-translate-y-0.5'}`}
               >
                 {r}
@@ -111,7 +111,7 @@ export default function IdentityStep({
                 title={a.description}
                 className={`flex flex-col items-center justify-center py-2 px-1 min-h-[3.25rem] rounded-lg text-center transition-all duration-200 border
                   ${selected
-                    ? 'bg-blood-600 text-parchment-50 border-blood-400 shadow-md shadow-blood-900/40'
+                    ? 'bg-gold-900 border-gold-500 text-gold-200 ring-1 ring-inset ring-gold-500'
                     : 'bg-parchment-800/60 text-parchment-400 border-parchment-700/40 hover:bg-parchment-700 hover:-translate-y-0.5'}`}
               >
                 <span className={`font-fantasy text-sm sm:text-base ${selected ? 'text-parchment-50' : MORALS_COLOR[a.morals] ?? 'text-parchment-300'}`}>

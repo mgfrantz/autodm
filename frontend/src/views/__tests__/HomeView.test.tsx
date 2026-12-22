@@ -172,7 +172,7 @@ describe('HomeView', () => {
     expect(await screen.findByText('game-route')).toBeInTheDocument()
   })
 
-  it('prioritizes Continue Adventure, then the New Adventure CTA, then heroes', async () => {
+  it('keeps new adventure in the banner and lists campaigns before heroes', async () => {
     vi.mocked(listGames).mockResolvedValue([makeGame()])
     vi.mocked(listCharacters).mockResolvedValue([makeCharacter()])
 
@@ -182,12 +182,12 @@ describe('HomeView', () => {
 
     const banner = screen.getByRole('heading', { level: 1, name: 'AutoDM' })
     const continueHeading = screen.getByRole('heading', { name: /continue adventure/i })
-    const newHeading = screen.getByRole('heading', { name: 'New Adventure' })
+    const newLink = screen.getByRole('link', { name: /begin a new adventure/i })
     const heroesHeading = screen.getByRole('heading', { name: /your heroes/i })
 
-    expect(followsEarlier(banner, continueHeading)).toBe(true)
-    expect(followsEarlier(continueHeading, newHeading)).toBe(true)
-    expect(followsEarlier(newHeading, heroesHeading)).toBe(true)
+    expect(followsEarlier(banner, newLink)).toBe(true)
+    expect(followsEarlier(newLink, continueHeading)).toBe(true)
+    expect(followsEarlier(continueHeading, heroesHeading)).toBe(true)
   })
 
   it('offers exactly one New Adventure CTA into character creation', async () => {
@@ -232,7 +232,7 @@ describe('HomeView', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/couldn't load your adventures/i)
-    expect(alert).toHaveTextContent(/is the backend running/i)
+    expect(alert).toHaveTextContent(/check your connection/i)
     expect(within(alert).getByRole('button', { name: /retry/i })).toBeInTheDocument()
 
     // The heroes section carried on and rendered its card.

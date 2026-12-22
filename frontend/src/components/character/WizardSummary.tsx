@@ -48,7 +48,7 @@ export default function WizardSummary({ form, portrait, alignments, spent, overB
         ) : (
           <span
             aria-hidden="true"
-            className="hidden sm:flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-parchment-700 bg-parchment-900 font-fantasy text-2xl text-parchment-600"
+            className="hidden sm:flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-parchment-700 bg-parchment-900 font-fantasy text-2xl text-parchment-400"
           >
             ✦
           </span>
@@ -59,7 +59,7 @@ export default function WizardSummary({ form, portrait, alignments, spent, overB
           </p>
           <p className="text-xs text-parchment-400 truncate">
             {form.race} {form.char_class}
-            {profile && <span className="text-parchment-600"> · {profile.primary}</span>}
+            {profile && <span className="text-parchment-400"> · {profile.primary}</span>}
           </p>
         </div>
       </div>

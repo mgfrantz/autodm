@@ -19,7 +19,7 @@ interface WizardStepperProps {
 export default function WizardStepper({ steps, current, onGo }: WizardStepperProps) {
   return (
     <nav aria-label="Character creation steps" className="mb-4 sm:mb-6">
-      <ol className="grid grid-cols-5 gap-1 sm:gap-2">
+      <ol className="grid grid-flow-col auto-cols-fr gap-1 sm:gap-2">
         {steps.map((s, i) => {
           const active = i === current
           const done = i < current
@@ -31,7 +31,7 @@ export default function WizardStepper({ steps, current, onGo }: WizardStepperPro
                 aria-current={active ? 'step' : undefined}
                 className={`w-full flex flex-col items-center gap-0.5 rounded-lg py-2 px-1 text-center border transition-all duration-200
                   ${active
-                    ? 'bg-blood-600 border-blood-400 text-parchment-50 shadow-md shadow-blood-900/40'
+                    ? 'bg-gold-900 border-gold-500 text-gold-200 ring-1 ring-inset ring-gold-500'
                     : done
                       ? 'bg-parchment-800/70 border-parchment-700 text-parchment-300 hover:border-gold-500 hover:text-gold-400'
                       : 'bg-parchment-800/40 border-parchment-700/60 text-parchment-500 hover:bg-parchment-800 hover:border-parchment-600'}`}
