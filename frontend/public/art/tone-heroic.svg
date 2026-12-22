@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160" viewBox="0 0 400 160" role="img" aria-label="Heroic fantasy: a castle banner at sunrise">
+  <defs>
+    <linearGradient id="hSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2450"/>
+      <stop offset="0.55" stop-color="#7c3b52"/>
+      <stop offset="1" stop-color="#e0a35a"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="160" fill="url(#hSky)"/>
+  <circle cx="200" cy="112" r="46" fill="#ffd98c" opacity="0.18"/>
+  <circle cx="200" cy="112" r="22" fill="#ffd98c"/>
+  <path fill="#6b5a86" opacity="0.8" d="M0,124 L46,86 L92,116 L138,80 L184,114 L230,84 L276,118 L322,88 L368,120 L400,96 L400,160 L0,160 Z"/>
+  <path fill="#3f3150" d="M0,160 L0,132 L60,140 L120,126 L180,140 L240,128 L300,142 L360,130 L400,140 L400,160 Z"/>
+  <g fill="#221822">
+    <path d="M292,138 L292,96 L304,96 L304,84 L314,84 L314,72 L326,72 L326,84 L336,84 L336,96 L348,96 L348,138 Z"/>
+    <path d="M308,72 L320,56 L332,72 Z"/>
+  </g>
+  <path fill="#8b1a1a" d="M320,56 L320,40 L338,45 L320,50 Z"/>
+  <g fill="#ffd98c">
+    <rect x="312" y="88" width="5" height="8"/>
+    <rect x="324" y="100" width="5" height="8"/>
+    <rect x="318" y="120" width="10" height="18"/>
+  </g>
+  <path fill="#1a1424" d="M0,160 L0,142 L48,134 L96,146 L144,138 L192,148 L240,140 L288,150 L336,142 L384,150 L400,146 L400,160 Z"/>
+  <g fill="#171018">
+    <path d="M36,160 L36,120 L54,96 L72,120 L72,160 Z"/>
+    <path d="M352,160 L352,128 L364,110 L376,128 L376,160 Z"/>
+  </g>
+</svg>

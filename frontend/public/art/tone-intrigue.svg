@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160" viewBox="0 0 400 160" role="img" aria-label="Mystery and intrigue: lantern-lit rooftops under a masked moon">
+  <defs>
+    <linearGradient id="iSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#101228"/>
+      <stop offset="0.6" stop-color="#2b2347"/>
+      <stop offset="1" stop-color="#4a3a63"/>
+    </linearGradient>
+    <radialGradient id="iGlow">
+      <stop offset="0" stop-color="#ffd98c" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#ffd98c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="400" height="160" fill="url(#iSky)"/>
+  <g fill="#e8dcc0">
+    <circle cx="50" cy="26" r="1.1" opacity="0.55"/>
+    <circle cx="96" cy="52" r="0.8" opacity="0.35"/>
+    <circle cx="150" cy="20" r="1" opacity="0.5"/>
+    <circle cx="210" cy="38" r="0.8" opacity="0.35"/>
+    <circle cx="300" cy="22" r="1.1" opacity="0.55"/>
+    <circle cx="360" cy="48" r="0.9" opacity="0.4"/>
+    <path transform="translate(258,28)" d="M0,-5 Q1,-1 5,0 Q1,1 0,5 Q-1,1 -5,0 Q-1,-1 0,-5 Z" opacity="0.6"/>
+  </g>
+  <circle cx="116" cy="46" r="20" fill="#e8dcc0" opacity="0.9"/>
+  <circle cx="124" cy="40" r="18" fill="#101228" opacity="0.95"/>
+  <path fill="#1c1730" d="M0,160 L0,116 L40,104 L80,120 L120,102 L160,122 L200,106 L240,124 L280,104 L320,122 L360,106 L400,120 L400,160 Z"/>
+  <g fill="#120e20">
+    <path d="M28,160 L28,126 L44,118 L60,126 L60,160 Z"/>
+    <path d="M84,160 L84,120 L104,110 L124,120 L124,160 Z"/>
+    <path d="M150,160 L150,130 L164,122 L178,130 L178,160 Z"/>
+    <path d="M216,160 L216,116 L238,106 L260,116 L260,160 Z"/>
+    <path d="M290,160 L290,128 L306,120 L322,128 L322,160 Z"/>
+    <path d="M344,160 L344,118 L364,108 L384,118 L384,160 Z"/>
+  </g>
+  <g fill="#ffd98c">
+    <rect x="94" y="128" width="6" height="9" opacity="0.9"/>
+    <rect x="228" y="126" width="6" height="9" opacity="0.9"/>
+    <rect x="354" y="126" width="6" height="9" opacity="0.9"/>
+    <rect x="158" y="138" width="5" height="7" opacity="0.7"/>
+    <rect x="300" y="136" width="5" height="7" opacity="0.7"/>
+  </g>
+  <circle cx="230" cy="130" r="16" fill="url(#iGlow)"/>
+  <g stroke="#120e20" stroke-width="2" fill="none">
+    <path d="M226,160 L226,132 M234,160 L234,134"/>
+  </g>
+  <rect x="226" y="132" width="10" height="12" rx="1" fill="#ffcf80" opacity="0.95"/>
+  <g fill="#0c0916">
+    <path d="M300,54 q6,-7 12,0 q6,-7 12,0 q-6,4 -12,0 q-6,4 -12,0 Z"/>
+  </g>
+  <path fill="#0b0812" d="M0,160 L0,148 L64,142 L128,150 L192,144 L256,152 L320,146 L384,152 L400,148 L400,160 Z"/>
+</svg>

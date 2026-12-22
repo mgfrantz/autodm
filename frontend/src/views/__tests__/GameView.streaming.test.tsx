@@ -20,6 +20,7 @@ vi.mock('../../stores/api', () => ({
   fetchTurnUpdates: vi.fn(),
   streamStartAdventure: vi.fn(),
   streamPlayerAction: vi.fn(),
+  getGameImages: vi.fn().mockResolvedValue({ images: [], count: 0, configured: false }),
   getCombatState: vi.fn(),
   makeAttack: vi.fn(),
   nextTurn: vi.fn(),

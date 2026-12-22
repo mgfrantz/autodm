@@ -3,11 +3,50 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    color-scheme: dark;
+  }
+
   html {
     scroll-behavior: smooth;
+    /* Firefox scrollbar theming (WebKit is handled below) */
+    scrollbar-color: theme('colors.parchment.600') theme('colors.parchment.900');
   }
+
   body {
-    @apply bg-parchment-900 text-parchment-100 font-body;
+    @apply min-h-screen bg-background font-body text-foreground antialiased;
+    text-rendering: optimizeLegibility;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Balanced wrapping keeps campaign-book headings from leaving orphans. */
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply text-balance font-semibold tracking-tight;
+  }
+
+  summary {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background-color: theme('colors.primary.DEFAULT / 30%');
+    color: theme('colors.parchment.50');
+  }
+
+  /* Visible keyboard focus everywhere, including bare links and controls
+     that do not opt into a ring utility. */
+  :where(a, button, summary, [role='button'], [tabindex]):focus-visible {
+    outline: 2px solid theme('colors.gold.400');
+    outline-offset: 2px;
+  }
+
+  input[type='checkbox'],
+  input[type='radio'],
+  progress {
+    accent-color: theme('colors.primary.DEFAULT');
   }
 
   /* Themed scrollbar */
@@ -19,48 +58,60 @@
     @apply bg-parchment-900;
   }
   ::-webkit-scrollbar-thumb {
-    @apply bg-parchment-700 rounded-full border-2 border-parchment-900;
+    @apply rounded-full border-2 border-parchment-900 bg-parchment-600;
   }
   ::-webkit-scrollbar-thumb:hover {
-    @apply bg-parchment-600;
+    @apply bg-parchment-500;
+  }
+  ::-webkit-scrollbar-corner {
+    @apply bg-parchment-900;
   }
 
   /* Range slider styling (character creation) */
-  input[type="range"] {
+  input[type='range'] {
     @apply h-2 cursor-pointer appearance-none rounded-full bg-parchment-700;
   }
-  input[type="range"]::-webkit-slider-thumb {
+  input[type='range']:focus-visible {
+    outline: 2px solid theme('colors.gold.400');
+    outline-offset: 4px;
+  }
+  input[type='range']::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    @apply h-5 w-5 rounded-full bg-blood-600 border-2 border-parchment-300 transition-colors;
+    @apply h-5 w-5 rounded-full border-2 border-parchment-200 bg-primary transition-colors;
   }
-  input[type="range"]::-webkit-slider-thumb:hover {
-    @apply bg-blood-500;
+  input[type='range']::-webkit-slider-thumb:hover {
+    @apply bg-gold-300;
   }
-  input[type="range"]::-moz-range-thumb {
-    @apply h-5 w-5 rounded-full bg-blood-600 border-2 border-parchment-300;
+  input[type='range']::-moz-range-thumb {
+    @apply h-5 w-5 rounded-full border-2 border-parchment-200 bg-primary;
   }
 }
 
 @layer components {
+  .btn-primary, .btn-secondary {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
   .btn-primary {
-    @apply bg-blood-600 hover:bg-blood-700 text-parchment-50 font-semibold py-2 px-6 rounded-lg transition-all duration-200 hover:shadow-lg hover:shadow-blood-900/40 active:scale-95 disabled:opacity-50 disabled:hover:shadow-none disabled:active:scale-100;
+    @apply border-transparent bg-primary text-primary-foreground font-semibold enabled:hover:bg-gold-200;
+  }
+  a.btn-primary:hover {
+    @apply bg-gold-200;
   }
   .btn-secondary {
-    @apply bg-parchment-700 hover:bg-parchment-600 text-parchment-100 font-semibold py-2 px-6 rounded-lg transition-all duration-200 active:scale-95 disabled:opacity-50;
+    @apply border-border bg-muted text-foreground hover:bg-parchment-700;
   }
   .panel {
-    @apply bg-parchment-800/80 border border-parchment-700 rounded-xl p-6 transition-colors;
+    @apply rounded-xl border border-border bg-card p-4 text-foreground sm:p-6;
   }
-  /* Interactive card variant with lift-on-hover */
   .panel-hover {
-    @apply hover:border-parchment-600 hover:bg-parchment-800 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-black/30 transition-all duration-200;
+    @apply transition-colors hover:border-parchment-600 hover:bg-muted;
   }
   .input-field {
-    @apply bg-parchment-900 border border-parchment-600 rounded-lg px-4 py-2 text-parchment-100 placeholder:text-parchment-600 focus:ring-2 focus:ring-arcane-500 focus:border-transparent transition-all duration-150;
+    @apply min-w-0 rounded-lg border border-parchment-600 bg-background px-3 py-2 text-base text-foreground transition-colors placeholder:text-parchment-500 focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-60;
   }
   .title-fantasy {
-    @apply font-fantasy text-3xl text-parchment-200;
+    @apply text-lg font-semibold leading-tight tracking-tight text-foreground sm:text-xl;
   }
 }
 
@@ -71,6 +122,7 @@
   }
   /* Shimmering skeleton placeholder */
   .skeleton {
+    @apply rounded-md bg-parchment-800/60;
     background-image: linear-gradient(
       90deg,
       rgba(255, 255, 255, 0) 0,
@@ -92,14 +144,29 @@
   }
 }
 
-/* Respect reduced-motion preferences */
+/* Respect reduced-motion preferences: no travel, no shimmer, no delayed
+   entrances. Content is never left hidden behind an animation. */
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .panel-hover:hover,
+  .btn-primary:active,
+  .btn-secondary:active {
+    transform: none !important;
+  }
+  .skeleton {
+    animation: none !important;
+    background-image: none;
+    @apply bg-parchment-800/60;
   }
 }

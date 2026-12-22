@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160" viewBox="0 0 400 160" role="img" aria-label="Sword and sorcery: a ruined serpent temple in the jungle">
+  <defs>
+    <linearGradient id="sSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#241322"/>
+      <stop offset="0.55" stop-color="#7a3a24"/>
+      <stop offset="1" stop-color="#d8803a"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="160" fill="url(#sSky)"/>
+  <circle cx="140" cy="120" r="38" fill="#ffd98c" opacity="0.16"/>
+  <circle cx="140" cy="120" r="17" fill="#ffcf80"/>
+  <path fill="#4a2a30" opacity="0.75" d="M0,124 L52,96 L104,120 L156,92 L208,118 L260,94 L312,120 L364,98 L400,118 L400,160 L0,160 Z"/>
+  <g fill="#20141c">
+    <path d="M244,160 L244,86 L256,86 L256,70 L268,70 L268,86 L280,86 L280,160 Z"/>
+    <path d="M262,70 L262,54 L294,62 L262,70 Z" fill="#8b1a1a"/>
+    <path d="M232,118 L232,104 L292,104 L292,118 Z"/>
+  </g>
+  <g fill="#2c1a22">
+    <path d="M226,160 L226,96 L244,72 L262,96 L280,72 L298,96 L316,72 L334,96 L334,160 Z" opacity="0.9"/>
+  </g>
+  <path fill="#1a1016" d="M0,160 L0,138 C30,130 54,146 84,138 C114,130 138,146 168,138 C198,130 222,148 252,140 C282,132 306,148 336,140 C366,132 382,142 400,138 L400,160 Z"/>
+  <g fill="#120b10">
+    <path d="M32,160 L32,108 L44,92 L56,108 L56,160 Z"/>
+    <path d="M348,160 L348,116 L358,102 L368,116 L368,160 Z"/>
+    <path d="M300,160 L300,128 L308,118 L316,128 L316,160 Z"/>
+  </g>
+  <g stroke="#120b10" stroke-width="3" fill="none" stroke-linecap="round">
+    <path d="M322,160 q10,-40 -6,-64 q-8,-12 -2,-24"/>
+    <path d="M320,118 q-14,6 -20,-4 q-6,-10 4,-14"/>
+    <path d="M318,96 q14,4 20,-6"/>
+  </g>
+  <g fill="#ffd98c">
+    <rect x="250" y="92" width="4" height="8"/>
+    <rect x="266" y="92" width="4" height="8"/>
+  </g>
+</svg>
