@@ -1,4 +1,5 @@
 """DSPy LM configuration — bridges the existing LLMConfig to dspy.LM."""
+import os
 import dspy
 from typing import Optional
 from app.llm.config import config
@@ -8,12 +9,13 @@ _lm: Optional[dspy.LM] = None
 def get_dspy_lm() -> dspy.LM:
     """Lazily create and cache the dspy.LM, configured from env vars.
 
-    The API key is NOT passed explicitly — litellm resolves it from the
+    When ``LLM_API_KEY`` is explicitly set, or when ``LLM_BASE_URL`` targets a
+    self-hosted OpenAI-compatible endpoint (vLLM, Ollama), ``api_key`` is
+    forwarded to ``dspy.LM`` (defaulting to ``"local"`` for base-URL setups).
+    Otherwise, ``api_key`` is left unset so litellm resolves the key from the
     provider's expected environment variable based on the model's provider
     prefix (e.g. ``openrouter/`` -> ``OPENROUTER_API_KEY``, ``openai/`` ->
-    ``OPENAI_API_KEY``, ``anthropic/`` -> ``ANTHROPIC_API_KEY``). Set
-    ``LLM_MODEL`` with the appropriate provider prefix so litellm knows which
-    key (and endpoint) to use.
+    ``OPENAI_API_KEY``, ``anthropic/`` -> ``ANTHROPIC_API_KEY``).
     """
     global _lm
     if _lm is None:
@@ -35,6 +37,12 @@ def get_dspy_lm() -> dspy.LM:
         # anthropic) resolve their own endpoint from the provider prefix.
         if config.base_url:
             kwargs["api_base"] = config.base_url
+
+        explicit_llm_key = os.getenv("LLM_API_KEY")
+        if explicit_llm_key:
+            kwargs["api_key"] = explicit_llm_key
+        elif config.base_url:
+            kwargs["api_key"] = config.api_key or "local"
 
         _lm = dspy.LM(model_str, **kwargs)
     return _lm
