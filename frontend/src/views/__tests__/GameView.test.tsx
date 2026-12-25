@@ -12,6 +12,10 @@ import {
   getTTSStatus,
   narrateLatest,
   getGameImages,
+  getCharacter,
+  getSkills,
+  getSavingThrowProficiencies,
+  listQuests,
 } from '../../stores/api'
 import { useGameStore } from '../../stores/gameStore'
 import type { Combatant, CombatState, GameState } from '../../types'
@@ -32,7 +36,13 @@ vi.mock('../../stores/api', () => ({
   streamPlayerAction: vi.fn(),
   getCombatState: vi.fn(),
   makeAttack: vi.fn(),
+  moveCombatant: vi.fn(),
+  resolveEnemyTurn: vi.fn(),
   nextTurn: vi.fn(),
+  getCharacter: vi.fn(),
+  getSkills: vi.fn(),
+  getSavingThrowProficiencies: vi.fn(),
+  listQuests: vi.fn(),
   getWorldMap: vi.fn(),
   travelToRegion: vi.fn(),
   createSaveSlot: vi.fn(),
@@ -176,6 +186,18 @@ beforeEach(() => {
     speed: 1,
   })
   vi.mocked(getGameImages).mockResolvedValue({ images: [], count: 0, configured: false })
+  vi.mocked(getCharacter).mockResolvedValue({
+    id: 1, name: 'Aria', race: 'Elf', char_class: 'Wizard', level: 3, background: 'Sage', alignment: 'neutral_good',
+    strength: 8, dexterity: 14, constitution: 12, intelligence: 16, wisdom: 13, charisma: 10,
+    max_hp: 20, current_hp: 12, armor_class: 15, speed: 30, backstory: null,
+  })
+  vi.mocked(getSkills).mockResolvedValue({
+    character_id: 1, proficiencies: ['arcana'], expertise: [], skills: [], passive_scores: { perception: 11 }, feat_sources: {},
+  })
+  vi.mocked(getSavingThrowProficiencies).mockResolvedValue({
+    character_id: 1, proficiencies: ['intelligence', 'wisdom'], bonus_by_ability: { strength: -1, dexterity: 2, constitution: 1, intelligence: 5, wisdom: 3, charisma: 0 }, feat_sources: {},
+  })
+  vi.mocked(listQuests).mockResolvedValue({ quests: [] })
   vi.mocked(streamPlayerAction).mockImplementation(
     async (_gid, _action, onChunk, onDone) => {
       onChunk('The door groans open.')
@@ -325,5 +347,26 @@ describe('GameView', () => {
     expect(screen.getByRole('button', { name: /Actions/i })).toBeInTheDocument()
     // The freeform composer is replaced by the combat strip.
     expect(screen.queryByLabelText(/What do you do/i)).not.toBeInTheDocument()
+  })
+
+  it('switches between Chronicle, Character & Gear, and Quests tabs and toggles theme', async () => {
+    renderGameView()
+    await screen.findByText(/You stand at the edge of the wood/i)
+
+    // Toggle theme from light to dark and back
+    const themeBtn = screen.getByRole('button', { name: /Switch to dark mode/i })
+    fireEvent.click(themeBtn)
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /Switch to light mode/i }))
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+
+    // Switch to Character & Gear workspace
+    fireEvent.click(screen.getByRole('button', { name: 'Character & Gear' }))
+    expect(await screen.findByRole('heading', { name: 'Ability Scores' })).toBeInTheDocument()
+
+    // Switch to Quests workspace
+    const primaryNav = screen.getByRole('navigation', { name: 'Primary' })
+    fireEvent.click(within(primaryNav).getByRole('button', { name: 'Quests' }))
+    expect(await screen.findByRole('heading', { name: 'Campaign Quest Log' })).toBeInTheDocument()
   })
 })

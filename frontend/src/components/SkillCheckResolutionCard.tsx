@@ -49,7 +49,7 @@ export default function SkillCheckResolutionCard({
 
   return (
     <div
-      className="rounded-lg border border-parchment-700/60 bg-parchment-900/40 p-3 mt-2 animate-scale-in"
+      className="dice-inset rounded border p-3 mt-2 animate-scale-in"
       role="status"
       aria-label={summary || 'Skill check resolution'}
     >

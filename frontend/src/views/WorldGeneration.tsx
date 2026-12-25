@@ -1,4 +1,5 @@
 import { InlineIcon } from '../components/Icon'
+import ThemeToggle from '../components/ThemeToggle'
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
@@ -256,18 +257,20 @@ export default function WorldGeneration() {
 
   return (
     <div className="view-enter mx-auto max-w-3xl p-4 sm:p-8">
-      <header className="mb-6 sm:mb-8">
-        <p className="font-fantasy text-[11px] uppercase tracking-[0.3em] text-gold-400/90">
+      <header className="mb-6 sm:mb-8 border-b border-outline-variant pb-5">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <Link to="/" className="text-xs font-bold text-on-surface-variant hover:text-primary transition-colors">
+            ← Back to Campaigns
+          </Link>
+          <ThemeToggle />
+        </div>
+        <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-primary">
           The Campaign Book
         </p>
-        <h1 className="mt-2 font-fantasy text-3xl text-parchment-200 sm:text-4xl">
+        <h1 className="mt-1.5 font-headline text-3xl font-bold text-on-surface sm:text-4xl">
           Forge Your World
         </h1>
-        <span
-          aria-hidden="true"
-          className="mt-3 block h-px w-28 bg-gradient-to-r from-gold-400/80 to-transparent"
-        />
-        <p className="mt-3 max-w-xl text-sm text-parchment-400 sm:text-base">
+        <p className="mt-2 max-w-xl text-sm text-on-surface-variant sm:text-base">
           Choose a ready-made adventure, or let the Dungeon Master craft a realm around your
           hero.
         </p>

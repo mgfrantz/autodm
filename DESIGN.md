@@ -14,12 +14,21 @@ A browser-based single-player DnD game where an LLM acts as the Dungeon Master. 
 ## Architecture
 
 ### Frontend (React + Vite + TypeScript)
-- Character creation wizard
+- **Slate Chronicle Design System**: Editorial folio aesthetic with dual Light/Dark themes via CSS custom properties, self-hosted three-voice typography (**Cormorant Garamond**, **Lato**, **Red Hat Mono**), sharp 4px ledger geometry, and dark-inset inline event cards
+- Character creation wizard (4 steps over preserved hero form)
 - World map / region navigation view
-- Story/narration panel (DM text, dialogue, descriptions)
+- Tabbed gameplay workspace (`GameView`):
+  - **Chronicle**: Collapsible **Tactical Battlemap** (5-ft square grid in combat) or cached scene illustration, editorial narration feed, quick Dice Tray, and docked action composer
+  - **Character & Gear**: Unified sheet ledger (clickable ability scores, saving throws, skills, attacks, and inventory)
+  - **Quests**: Campaign quest log paired with world memory and local session notes
+- Secondary rule/media panels via the grouped **Sheets** tools drawer
 - Combat tracker (initiative, HP, dice rolls, abilities)
-- Inventory & character sheet
 - Decision/choice interface
+
+### Tactical Combat Battlemap
+- Pure grid engine (`backend/app/engine/battlemap.py`) providing 5-ft square grids (`12×8`), terrain types (`floor`, `difficult`, `cover`, `obstacle`), Chebyshev 5e distance, 8-way Dijkstra movement without diagonal corner-cutting, half-cover (+2 AC vs ranged), opportunity-attack warnings, and `shove(option="push")` displacement
+- REST endpoints: `POST /api/game/{game_id}/combat/move`, `POST /api/game/{game_id}/combat/enemy-turn`, plus opt-in `enforce_range` on `POST /api/game/{game_id}/combat/attack`
+- Deterministic themed layouts (`bridge`, `forest`, `cavern`, `tavern`, `ruins`, `ice`, `plains`, `dungeon`) persisted in `game_state["combat"]["battlemap"]` and verified with Z3 metric/budget proofs and an independent bounded grid oracle
 
 ### Backend (Python — FastAPI)
 - **Game Engine** — Manages game state, rules adjudication, dice mechanics

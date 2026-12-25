@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import Icon, { InlineIcon } from './Icon'
-import type { Attack, BattleMapTile, Combatant, Encounter } from '../types'
+import type { Attack, BattleMapTile, Encounter } from '../types'
 import {
   attackRangeFt,
   computeReachableTiles,
@@ -11,6 +11,7 @@ import {
   isGlobalDifficult,
   resolveBattleMapView,
   tileKey,
+  type ReachableEntry,
 } from '../utils/battlemap'
 
 interface BattleMapProps {
@@ -124,9 +125,9 @@ export default function BattleMap({
     [encounter.environment],
   )
 
-  const reachable = useMemo(() => {
+  const reachable = useMemo<Map<string, ReachableEntry>>(() => {
     if (!isPlayerTurn || !player || !hasServerPositions || busy) {
-      return new Map()
+      return new Map<string, ReachableEntry>()
     }
     return computeReachableTiles(map, player, tokens, globalDifficult)
   }, [isPlayerTurn, player, hasServerPositions, busy, map, tokens, globalDifficult])

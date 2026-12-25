@@ -2,12 +2,19 @@ import MessageScroller from '../components/MessageScroller'
 import Icon, { InlineIcon, type IconName } from '../components/Icon'
 import { useState, useEffect, useRef, useCallback, lazy, Suspense, type ReactNode } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { fetchTurnUpdates, getGameState, streamStartAdventure, streamPlayerAction, getCombatState, makeAttack, nextTurn, getWorldMap, travelToRegion, createSaveSlot, listSaveSlots, loadSaveSlot, deleteSaveSlot, getRestInfo, shortRest, longRest, getEquipmentCombatStats, getCharacterFeats, getTTSStatus, narrateLatest, cachedAudioUrl, getGameImages } from '../stores/api'
+import { fetchTurnUpdates, getGameState, streamStartAdventure, streamPlayerAction, getCombatState, makeAttack, moveCombatant, resolveEnemyTurn, nextTurn, getWorldMap, travelToRegion, createSaveSlot, listSaveSlots, loadSaveSlot, deleteSaveSlot, getRestInfo, shortRest, longRest, getEquipmentCombatStats, getCharacterFeats, getTTSStatus, narrateLatest, cachedAudioUrl, getGameImages } from '../stores/api'
 import { useGameStore } from '../stores/gameStore'
-import type { StoryEntry, Attack, WorldMapData, SaveSlotSummary, RestInfo, CombatActionResult, EquipmentCombatStats, CharacterFeatsResponse, SkillCheckResolution, GameEvent, GeneratedImage } from '../types'
+import type { CombatState, StoryEntry, Attack, WorldMapData, SaveSlotSummary, RestInfo, CombatActionResult, EquipmentCombatStats, CharacterFeatsResponse, SkillCheckResolution, GameEvent, GeneratedImage } from '../types'
 import SkillCheckResolutionCard from '../components/SkillCheckResolutionCard'
 import GameEventRenderer from '../components/GameEventRenderer'
 import { shouldCollapse } from '../utils/gameEvents'
+import BattleMap from '../components/BattleMap'
+import DiceTray from '../components/DiceTray'
+import ThemeToggle from '../components/ThemeToggle'
+import CharacterSheetWorkspace from '../components/CharacterSheetWorkspace'
+import QuestLogWorkspace from '../components/QuestLogWorkspace'
+import InventoryPanel from '../components/InventoryPanel'
+import QuestLogPanel from '../components/QuestLogPanel'
 
 /** A GameEvent tagged with a stable client-side uid for collapse tracking. */
 interface TrackedGameEvent {
@@ -23,7 +30,6 @@ const CombatTracker = lazy(() => import('../components/CombatTracker'))
 const WorldMap = lazy(() => import('../components/WorldMap'))
 const SkillsPanel = lazy(() => import('../components/SkillsPanel'))
 const ShopPanel = lazy(() => import('../components/ShopPanel'))
-const InventoryPanel = lazy(() => import('../components/InventoryPanel'))
 const BackgroundPanel = lazy(() => import('../components/BackgroundPanel'))
 const AlignmentPanel = lazy(() => import('../components/AlignmentPanel'))
 const LanguagesPanel = lazy(() => import('../components/LanguagesPanel'))
@@ -42,7 +48,6 @@ const SavingThrowsPanel = lazy(() => import('../components/SavingThrowsPanel'))
 const ImagePanel = lazy(() => import('../components/ImagePanel'))
 const VoicePanel = lazy(() => import('../components/VoicePanel'))
 const LegendaryPanel = lazy(() => import('../components/LegendaryPanel'))
-const QuestLogPanel = lazy(() => import('../components/QuestLogPanel'))
 
 // Shared loading fallback for lazy-loaded panels
 const PanelLoader = () => (
@@ -166,6 +171,9 @@ export default function GameView() {
   const [equipmentStats, setEquipmentStats] = useState<EquipmentCombatStats | null>(null)
   const [featStatus, setFeatStatus] = useState<CharacterFeatsResponse | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState<'chronicle' | 'sheet' | 'quests'>('chronicle')
+  const [combatBusy, setCombatBusy] = useState(false)
+  const [sceneCollapsed, setSceneCollapsed] = useState(false)
   // Load resilience: a failed game fetch must not trap the player on an
   // endless "Loading…" screen. `loadAttempt` re-runs the load effect on retry.
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -409,13 +417,14 @@ export default function GameView() {
     }
   }
 
-  const handleAction = async () => {
-    if (!actionInput.trim() || loading) return
+  const handleAction = async (overrideAction?: string) => {
+    const text = (overrideAction ?? actionInput).trim()
+    if (!text || loading) return
     const token = beginTurn()
     if (!token) return
-    const action = actionInput.trim()
+    const action = text
     const optimisticEntry: StoryEntry = { role: 'player', content: action, timestamp: new Date().toISOString() }
-    setActionInput('')
+    if (overrideAction === undefined) setActionInput('')
     setActionSuggestions([])
     setSkillCheckResolution(null)
     setGameEvents([])
@@ -506,70 +515,126 @@ export default function GameView() {
     }
   }
 
-  const handleAttack = async (attackerId: string, targetId: string, attack: Attack) => {
+  const syncCombatFromEncounter = (enc: CombatState['encounter'], active: boolean, winner?: 'player' | 'enemy' | null, currentTurnId?: string | null, round?: number) => {
+    const turnId = currentTurnId ?? (enc?.turn_order_ids?.[enc.current_turn_index ?? 0] ?? null)
+    const turnName = enc?.combatants.find((c) => c.id === turnId)?.name
+    setCombatState({
+      in_combat: active,
+      is_active: active,
+      winner,
+      round: round ?? enc?.round_number,
+      current_turn: turnName,
+      current_turn_id: turnId ?? undefined,
+      encounter: enc,
+    })
+  }
+
+  const handleAttack = async (attackerId: string, targetId: string, attack: Attack, enforceRange = false) => {
+    if (combatBusy) return
+    setCombatBusy(true)
+    setError(null)
     try {
-      const result = await makeAttack(gid, attackerId, targetId, attack.name)
-      
-      // Add combat result to story
-      addToStory({ 
-        role: 'system', 
+      const result = await makeAttack(gid, attackerId, targetId, attack.name, false, false, enforceRange)
+      addToStory({
+        role: 'system',
         content: result.result.description,
-        timestamp: new Date().toISOString() 
+        timestamp: new Date().toISOString(),
       })
-      
-      // Update combat state
-      setCombatState({
-        in_combat: result.combat_active,
-        is_active: result.combat_active,
-        winner: result.winner,
-        encounter: result.encounter,
-      })
-      
-      // If combat ended, add a message
+      syncCombatFromEncounter(result.encounter, result.combat_active, result.winner)
       if (!result.combat_active && result.winner) {
         addToStory({
           role: 'system',
-          content: result.winner === 'player' 
-            ? '🎉 Victory! You have defeated all enemies!' 
-            : '💀 You have been defeated...',
-          timestamp: new Date().toISOString()
+          content: result.winner === 'player'
+            ? 'Victory! You have defeated all enemies!'
+            : 'You have been defeated...',
+          timestamp: new Date().toISOString(),
         })
       }
-    } catch (err) {
-      setError('Attack failed')
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      setError(detail || 'Attack failed')
+    } finally {
+      setCombatBusy(false)
+    }
+  }
+
+  const handleMove = async (toX: number, toY: number) => {
+    if (combatBusy) return
+    setCombatBusy(true)
+    setError(null)
+    try {
+      const result = await moveCombatant(gid, 'player', toX, toY)
+      addToStory({
+        role: 'system',
+        content: result.result.description,
+        timestamp: new Date().toISOString(),
+      })
+      syncCombatFromEncounter(result.encounter, result.combat_active, null, result.current_turn_id, result.round)
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      setError(detail || 'Could not move to that square')
+    } finally {
+      setCombatBusy(false)
+    }
+  }
+
+  const handleResolveEnemyTurn = async () => {
+    if (combatBusy) return
+    setCombatBusy(true)
+    setError(null)
+    try {
+      const result = await resolveEnemyTurn(gid)
+      addToStory({
+        role: 'system',
+        content: result.description,
+        timestamp: new Date().toISOString(),
+      })
+      syncCombatFromEncounter(result.encounter, result.combat_active, result.winner, result.current_turn_id, result.round)
+      const state = await getGameState(gid).catch(() => null)
+      if (state) setGameState(state)
+      if (!result.combat_active && result.winner) {
+        addToStory({
+          role: 'system',
+          content: result.winner === 'player'
+            ? 'Victory! You have defeated all enemies!'
+            : 'You have been defeated...',
+          timestamp: new Date().toISOString(),
+        })
+      }
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      setError(detail || 'Enemy turn failed')
+    } finally {
+      setCombatBusy(false)
     }
   }
 
   const handleNextTurn = async () => {
+    if (combatBusy) return
+    setCombatBusy(true)
     try {
       const result = await nextTurn(gid)
-      
-      // Update combat state
       const combat = await getCombatState(gid)
       setCombatState(combat)
-      
-      // If combat ended, add a message
       if (result.combat_over && result.winner) {
         addToStory({
           role: 'system',
-          content: result.winner === 'player' 
-            ? '🎉 Victory! You have defeated all enemies!' 
-            : '💀 You have been defeated...',
-          timestamp: new Date().toISOString()
+          content: result.winner === 'player'
+            ? 'Victory! You have defeated all enemies!'
+            : 'You have been defeated...',
+          timestamp: new Date().toISOString(),
         })
       }
-    } catch (err) {
+    } catch {
       setError('Failed to advance turn')
+    } finally {
+      setCombatBusy(false)
     }
   }
 
   const currentTurnCombatant = combatState?.encounter?.combatants.find(c => c.id === combatState.current_turn_id)
   const isPlayerTurn = currentTurnCombatant?.side === 'player'
-  const inCombat = combatState?.in_combat && combatState?.is_active
-  // Initiative order for the combat strip: combatants sorted high → low.
-  const initiativeOrder = [...(combatState?.encounter?.combatants ?? [])].sort(
-    (a, b) => b.initiative - a.initiative,
-  )
+  const inCombat = Boolean(combatState?.in_combat && combatState?.is_active)
 
   // Handle a combat action result (Grapple, Shove, Dodge, etc.): update the
   // story log and refresh combat state from the returned encounter.
@@ -776,37 +841,106 @@ export default function GameView() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row max-w-7xl mx-auto p-2 sm:p-4 gap-4 view-enter">
-      {/* Hidden audio element drives auto-narration playback. Its src is swapped
-          per narration by maybeAutoNarrate(); it plays only when auto-narrate is
-          on and TTS is configured. */}
+    <div className="min-h-screen flex flex-col bg-surface text-on-surface view-enter pb-14 md:pb-0">
+      {/* Hidden audio element drives auto-narration playback. */}
       <audio ref={autoNarrateRef} className="hidden" />
+
+      {/* Sticky Slate Chronicle App Shell Header */}
+      <header className="sticky top-0 z-30 border-b border-outline-variant bg-surface-lowest px-3 sm:px-6 py-2">
+        <div className="mx-auto max-w-7xl flex items-center justify-between gap-3">
+          {/* Left: Back + Campaign Title */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <Link
+              to="/"
+              className="text-on-surface-variant hover:text-primary text-xs sm:text-sm font-bold shrink-0 rounded px-1 -ml-1 transition-colors"
+            >
+              ← Leave
+            </Link>
+            <span className="text-outline-variant hidden sm:inline" aria-hidden="true">/</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <Icon name="book" size={18} className="text-primary shrink-0 hidden sm:inline" />
+              <h1 className="font-headline text-lg sm:text-2xl font-bold text-on-surface truncate">
+                {gameState.world.name}
+              </h1>
+            </div>
+            <span className="hidden xl:inline font-mono text-xs text-on-surface-variant tabular-nums shrink-0">
+              Act {gameState.current_act}
+            </span>
+          </div>
+
+          {/* Center: Primary Workspace Tabs (Desktop) */}
+          <nav aria-label="Primary" className="hidden md:flex items-center gap-1">
+            {([
+              { id: 'chronicle', label: 'Chronicle' },
+              { id: 'sheet', label: 'Character & Gear' },
+              { id: 'quests', label: 'Quests' },
+            ] as const).map((tab) => {
+              const active = activeTab === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-3 py-1.5 rounded text-xs font-bold transition-colors duration-state-change ease-state-change ${
+                    active
+                      ? 'bg-surface-variant text-primary'
+                      : 'text-on-surface-variant hover:bg-surface-low hover:text-on-surface'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              )
+            })}
+          </nav>
+
+          {/* Right: Status pill, Theme Toggle, Sheets drawer button */}
+          <div className="flex items-center gap-2 shrink-0">
+            {inCombat && (
+              <div className="hidden sm:flex items-center gap-1.5 rounded border border-outline-variant bg-surface-low px-2.5 py-1">
+                <span className="h-2 w-2 rounded-full bg-secondary" aria-hidden="true" />
+                <span className="font-mono text-xs font-medium text-on-surface tabular-nums">
+                  Round {combatState?.round ?? combatState?.encounter?.round_number ?? 1}
+                  {currentTurnCombatant ? ` · ${currentTurnCombatant.name}` : ''}
+                </span>
+              </div>
+            )}
+            <ThemeToggle />
+            <button
+              type="button"
+              className="btn-secondary text-xs sm:text-sm px-2.5 sm:px-3 py-1.5 shrink-0"
+              onClick={() => setSidebarOpen((v) => !v)}
+              title="Open character sheet & tools"
+              aria-expanded={sidebarOpen}
+            >
+              <InlineIcon name="book" /> Sheets
+            </button>
+          </div>
+        </div>
+      </header>
 
       {/* Collapsible Sidebar — slides in from the left */}
       {sidebarOpen && (
-        <div className="fixed inset-0 z-40 lg:z-30">
-          {/* Mobile backdrop */}
+        <div className="fixed inset-0 z-40 lg:z-40">
           <div
-            className="absolute inset-0 bg-black/50 lg:hidden"
+            className="absolute inset-0 bg-black/50"
             onClick={() => setSidebarOpen(false)}
           />
-          {/* Sidebar panel */}
           <aside
-            className="absolute left-0 top-0 bottom-0 w-72 max-w-[85vw] bg-parchment-800 border-r border-parchment-700 overflow-y-auto z-50 animate-slide-up shadow-2xl"
+            className="absolute left-0 top-0 bottom-0 w-72 max-w-[85vw] bg-surface-lowest border-r border-outline-variant overflow-y-auto z-50 animate-slide-up shadow-lg"
             aria-label="Game tools"
           >
-            <div className="sticky top-0 bg-parchment-800 border-b border-parchment-700 px-4 py-3 flex items-center justify-between">
-              <span className="font-fantasy text-lg text-parchment-200">Character Sheet</span>
+            <div className="sticky top-0 bg-surface-lowest border-b border-outline-variant px-4 py-3 flex items-center justify-between">
+              <span className="font-headline text-xl font-bold text-on-surface">Character Sheet</span>
               <button
                 onClick={() => setSidebarOpen(false)}
-                className="text-parchment-400 hover:text-parchment-200 text-xl leading-none p-1"
+                className="text-on-surface-variant hover:text-on-surface text-xl leading-none p-1"
                 aria-label="Close tools"
               >
                 ✕
               </button>
             </div>
             <div className="p-3 space-y-5">
-              {/* Character */}
               <SidebarGroup label="Character">
                 <SidebarButton icon="scroll" label="Skills" onClick={() => { setShowSkills(true); setSidebarOpen(false) }} title="View skills & roll checks" />
                 <SidebarButton icon="shield" label="Saves" onClick={() => { setShowSavingThrows(true); setSidebarOpen(false) }} title="Saving throws" />
@@ -817,14 +951,12 @@ export default function GameView() {
                 <SidebarButton icon="chat" label="Tongues" onClick={() => { setShowLanguages(true); setSidebarOpen(false) }} title="Languages" />
               </SidebarGroup>
 
-              {/* Magic & Gear */}
               <SidebarGroup label="Magic & Gear">
                 <SidebarButton icon="wand" label="Spells" onClick={() => { setShowSpells(true); setSidebarOpen(false) }} title="Spellbook" />
                 <SidebarButton icon="backpack" label="Inventory" onClick={() => { setShowInventory(true); setSidebarOpen(false) }} title="Inventory" />
                 <SidebarButton icon="coin" label="Shop" onClick={() => { setShowShop(true); setSidebarOpen(false) }} title="Shop" disabled={inCombat} />
               </SidebarGroup>
 
-              {/* Adventure */}
               <SidebarGroup label="Adventure">
                 <SidebarButton icon="map" label="Map" onClick={() => { handleOpenMap(); setSidebarOpen(false) }} title="World map" disabled={inCombat} />
                 <SidebarButton icon="book" label="Quests" onClick={() => { setShowQuests(true); setSidebarOpen(false) }} title="Quest log" />
@@ -832,7 +964,6 @@ export default function GameView() {
                 <SidebarButton icon="alert" label="Traps" onClick={() => { setShowTraps(true); setSidebarOpen(false) }} title="Traps & hazards" />
               </SidebarGroup>
 
-              {/* World */}
               <SidebarGroup label="World">
                 <SidebarButton icon="sun" label="Scene" onClick={() => { setShowEnvironment(true); setSidebarOpen(false) }} title="Weather, lighting, terrain" />
                 <SidebarButton icon="drop" label="Exhaustion" onClick={() => { setShowExhaustion(true); setSidebarOpen(false) }} title="Exhaustion" badge={(gameState.game_state?.exhaustion ?? 0) > 0 ? `${gameState.game_state.exhaustion}` : undefined} />
@@ -840,20 +971,17 @@ export default function GameView() {
                 <SidebarButton icon="tent" label="Mounts" onClick={() => { setShowMounts(true); setSidebarOpen(false) }} title="Mounts & vehicles" />
               </SidebarGroup>
 
-              {/* Social */}
               <SidebarGroup label="Social">
                 <SidebarButton icon="users" label="Social" onClick={() => { setShowSocial(true); setSidebarOpen(false) }} title="Social interaction" />
                 <SidebarButton icon="clock" label="Downtime" onClick={() => { setShowDowntime(true); setSidebarOpen(false) }} title="Downtime" />
               </SidebarGroup>
 
-              {/* Media & Meta */}
               <SidebarGroup label="Media">
                 <SidebarButton icon="eye" label="Images" onClick={() => { setShowImages(true); setSidebarOpen(false) }} title="Scene images" />
                 <SidebarButton icon="chat" label="Voice" onClick={() => { setShowVoice(true); setSidebarOpen(false) }} title="TTS narration" ring={autoNarrate && ttsConfigured} />
                 <SidebarButton icon="skull" label="Legendary" onClick={() => { setShowLegendary(true); setSidebarOpen(false) }} title="Legendary actions" />
               </SidebarGroup>
 
-              {/* System */}
               <SidebarGroup label="System">
                 <SidebarButton icon="lock" label="Save / Load" onClick={() => { handleOpenSaves(); setSidebarOpen(false) }} title="Save slots" />
               </SidebarGroup>
@@ -862,510 +990,558 @@ export default function GameView() {
         </div>
       )}
 
-      {/* Main Story Panel */}
-      <div className={`flex flex-col min-w-0 ${inCombat ? 'lg:flex-[2]' : 'lg:flex-1 h-[calc(100dvh-1rem)] sm:h-[calc(100dvh-2rem)] lg:sticky lg:top-4'}`}>
-        {/* Header */}
-        <header className="flex items-center justify-between mb-3 gap-2">
-          <Link to="/" className="text-parchment-400 hover:text-parchment-200 text-sm shrink-0 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-arcane-400 px-1 -ml-1">
-            ← Leave
-          </Link>
-          <h1 className="font-fantasy text-base sm:text-xl text-parchment-300 text-center flex-1 min-w-0 truncate">
-            {gameState.world.name}
-          </h1>
-          <button
-            className="btn-secondary text-xs sm:text-sm px-2.5 sm:px-3 py-1.5 shrink-0"
-            onClick={() => setSidebarOpen((v) => !v)}
-            title="Open character sheet & tools"
-            aria-expanded={sidebarOpen}
-          >
-            <InlineIcon name="book" /> Sheets
-          </button>
-        </header>
-
-        {/* Compact status strip: HP · location · quests · act · XP. The full
-            sheet lives in the sidebar, but these essentials stay readable
-            beside the story (and above the fold on mobile, where the sidebar
-            stacks below the log). */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-3 text-xs lg:hidden" aria-label="Adventure status">
-          <div className="flex items-center gap-1.5 bg-parchment-800/80 border border-parchment-700 rounded-full pl-2 pr-2.5 py-1 shrink-0" title="Hit points">
-            <span className="text-blood-400" aria-hidden="true">❤</span>
-            <div className="w-10 sm:w-14 h-1.5 bg-parchment-900 rounded-full overflow-hidden">
-              <div
-                className={`h-full ${hpColor((gameState.character.hp / gameState.character.max_hp) * 100)} transition-all duration-500 ease-out`}
-                style={{ width: `${Math.max(0, Math.min(100, (gameState.character.hp / gameState.character.max_hp) * 100))}%` }}
-              />
-            </div>
-            <span className="text-parchment-200 font-semibold tabular-nums">
-              {gameState.character.hp}/{gameState.character.max_hp}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 min-w-0 max-w-[12rem] sm:max-w-xs bg-parchment-800/80 border border-parchment-700 rounded-full px-2.5 py-1 text-parchment-300" title={gameState.game_state?.location || 'Unknown'}>
-            <span className="shrink-0" aria-hidden="true"><InlineIcon name="map" /></span>
-            <span className="truncate">{gameState.game_state?.location || 'Unknown'}</span>
-          </div>
-          <button
-            onClick={() => setShowQuests(true)}
-            className="flex items-center gap-1 bg-parchment-800/80 hover:bg-parchment-700/80 border border-parchment-700 rounded-full px-2.5 py-1 text-parchment-300 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-arcane-400"
-            title="Open the quest log"
-          >
-            <span aria-hidden="true"><InlineIcon name="scroll" /></span>
-            {(gameState.game_state?.active_quests?.length ?? 0) > 0
-              ? `${gameState.game_state.active_quests.length} quest${gameState.game_state.active_quests.length === 1 ? '' : 's'}`
-              : 'Quests'}
-          </button>
-          <span className="bg-arcane-700/50 text-arcane-300 border border-arcane-600/40 rounded-full px-2.5 py-1 font-semibold shrink-0">Act {gameState.current_act}</span>
-          <span className="text-gold-400 font-semibold shrink-0">✦ {gameState.xp} XP</span>
-        </div>
-
-        {/* Dismissible error banner (visible in and out of combat). */}
+      {/* Main Content Container */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-5 flex flex-col gap-4 min-h-0">
+        {/* Dismissible error banner */}
         {error && (
           <div
             role="alert"
-            className="mb-3 flex items-start justify-between gap-2 rounded-lg border border-blood-700 bg-blood-900/40 px-3 py-2 text-sm text-blood-200 animate-slide-up"
+            className="flex items-start justify-between gap-2 rounded border border-secondary/50 bg-blood-900 px-3 py-2 text-sm text-blood-200 animate-slide-up"
           >
             <span className="min-w-0 break-words">{error}</span>
             <button
               onClick={() => setError(null)}
               aria-label="Dismiss error"
-              className="shrink-0 text-blood-300 hover:text-parchment-200 leading-none"
+              className="shrink-0 text-blood-300 hover:text-on-surface leading-none"
             >
               ✕
             </button>
           </div>
         )}
 
-        {/* Contextual scene artwork — reuses the latest cached illustration
-            for this game (no generation on load). Opens the Image Studio. */}
-        {sceneImage && (
-          <button
-            onClick={() => setShowImages(true)}
-            className="group relative w-full h-24 sm:h-32 rounded-lg overflow-hidden border border-parchment-700 mb-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-arcane-400"
-            title="Open the Image Studio"
-          >
-            <img
-              src={sceneImage.url}
-              alt={sceneImage.label}
-              loading="lazy"
-              className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity duration-300"
-            />
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-3 py-1.5">
-              <span className="block text-xs text-parchment-200 truncate">🏛️ {sceneImage.label}</span>
-            </div>
-          </button>
-        )}
-
-        <MessageScroller key={gid} compact={Boolean(inCombat)}>
-            {story.map((entry, i) => (
-              <article
-                key={`${entry.timestamp}-${i}`}
-                className={`animate-fade-in ${
-                  entry.role === 'dm'
-                    ? 'text-foreground'
-                    : entry.role === 'system'
-                    ? 'border-l-2 border-parchment-600 pl-4'
-                    : 'ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-sm bg-muted px-4 py-3'
-                }`}
-              >
-                <div className="text-sm text-primary mb-2 font-medium">
-                  {entry.role === 'dm' ? <><InlineIcon name="sword" /> Dungeon Master</>
-                    : entry.role === 'system' ? <><InlineIcon name="info" /> System</>
-                    : <><InlineIcon name="user" /> Player</>}
+        {/* TAB: Chronicle */}
+        {activeTab === 'chronicle' && (
+          <div className="flex flex-col gap-4 flex-1 min-h-0">
+            {/* Compact status strip (mobile / tablet) */}
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs lg:hidden" aria-label="Adventure status">
+              <div className="flex items-center gap-1.5 bg-surface-lowest border border-outline-variant rounded-full pl-2 pr-2.5 py-1 shrink-0" title="Hit points">
+                <Icon name="heart" size={12} className="text-secondary" />
+                <div className="w-10 sm:w-14 h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
+                  <div
+                    className={`h-full ${hpColor((gameState.character.hp / gameState.character.max_hp) * 100)} transition-all duration-500 ease-out`}
+                    style={{ width: `${Math.max(0, Math.min(100, (gameState.character.hp / gameState.character.max_hp) * 100))}%` }}
+                  />
                 </div>
-                <div
-                  className={`whitespace-pre-wrap break-words text-parchment-100 ${
-                    entry.role === 'dm'
-                      ? 'text-[15px] sm:text-base lg:text-[17px] leading-7 lg:leading-8'
-                      : entry.role === 'system'
-                      ? 'text-sm leading-6 text-parchment-300'
-                      : 'text-sm sm:text-base leading-6'
-                  }`}
-                >
-                  {entry.content}
-                </div>
-              </article>
-            ))}
-            {/* Live-streaming DM narration */}
-            {streamingText && (
-              <div className="text-foreground">
-                <div className="text-sm text-primary mb-2 font-medium">
-                  <InlineIcon name="sword" /> Dungeon Master
-                  <span className="ml-2 text-arcane-400 animate-pulse">typing...</span>
-                </div>
-                <div className="text-parchment-100 text-[15px] sm:text-base lg:text-[17px] leading-7 lg:leading-8 whitespace-pre-wrap break-words">
-                  {streamingText}
-                  <span className="inline-block w-2 h-4 ml-0.5 bg-arcane-400 animate-pulse align-middle" />
-                </div>
+                <span className="font-mono text-on-surface font-semibold tabular-nums">
+                  {gameState.character.hp}/{gameState.character.max_hp}
+                </span>
               </div>
-            )}
-            {loading && !streamingText && (
-              <div className="text-parchment-400 animate-pulse text-center py-4">
-                <InlineIcon name="d20" /> The DM considers your actions...
+              <div className="flex items-center gap-1 min-w-0 max-w-[12rem] sm:max-w-xs bg-surface-lowest border border-outline-variant rounded-full px-2.5 py-1 text-on-surface-variant" title={gameState.game_state?.location || 'Unknown'}>
+                <span className="shrink-0" aria-hidden="true"><InlineIcon name="map" /></span>
+                <span className="truncate">{gameState.game_state?.location || 'Unknown'}</span>
               </div>
-            )}
-            {story.length === 0 && !streamingText && !loading && (
-              <div className="text-parchment-500 text-sm text-center py-4">
-                The page is blank. Describe what you do to begin.
-              </div>
-            )}
-            {/* Structured skill-check resolution (game-event card) — shows the
-                mechanical outcome the DM computed for the last freeform action. */}
-            <SkillCheckResolutionCard
-              resolution={skillCheckResolution}
-              onDismiss={() => setSkillCheckResolution(null)}
-            />
-            {/* Game event cards (DM function calling Phase 1) — dice rolls,
-                check prompts rendered inline after the latest DM narration.
-                UI polish: dice tumble + collapsed-by-default for old events. */}
-            {gameEvents.map(({ uid, event }, idx) => {
-              const isCollapsed = collapsedEvents.has(uid)
-                ? true
-                : expandedEvents.has(uid)
-                  ? false
-                  : shouldCollapse(idx, gameEvents.length, EXPAND_RECENT)
-              return (
-                <GameEventRenderer
-                  key={`${event.type}-${uid}`}
-                  event={event}
-                  gameId={gid}
-                  animate
-                  collapsed={isCollapsed}
-                  onDismiss={() => setGameEvents((prev) => prev.filter((t) => t.uid !== uid))}
-                  onToggleCollapse={() => {
-                    if (isCollapsed) {
-                      setCollapsedEvents((s) => { const n = new Set(s); n.delete(uid); return n })
-                      setExpandedEvents((s) => new Set(s).add(uid))
-                    } else {
-                      setExpandedEvents((s) => { const n = new Set(s); n.delete(uid); return n })
-                      setCollapsedEvents((s) => new Set(s).add(uid))
-                    }
-                  }}
-                />
-              )
-            })}
-        </MessageScroller>
-
-        {/* Keep the composer outside the scrolling log. */}
-        {!inCombat && (
-          <form
-            className="panel shrink-0 p-3 sm:p-4 focus-within:border-ring/70"
-            onSubmit={(e) => { e.preventDefault(); handleAction() }}
-            aria-label="Take an action"
-          >
-            <label htmlFor="action-input" className="sr-only">What do you do?</label>
-            <div className="flex items-start gap-2">
-              <textarea
-                ref={promptRef}
-                id="action-input"
-                rows={2}
-                className="min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-base placeholder:text-muted-foreground focus:outline-none"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault()
-                    e.currentTarget.form?.requestSubmit()
-                  }
-                }}
-                value={actionInput}
-                onChange={(e) => setActionInput(e.target.value)}
-                placeholder="What do you do?"
-                disabled={loading}
-                autoComplete="off"
-              />
               <button
-                type="submit"
-                className="btn-primary px-3 sm:px-6 shrink-0 text-sm sm:text-base"
-                disabled={loading || !actionInput.trim()}
+                type="button"
+                onClick={() => setActiveTab('quests')}
+                className="flex items-center gap-1 bg-surface-lowest hover:bg-surface-low border border-outline-variant rounded-full px-2.5 py-1 text-on-surface-variant transition-colors shrink-0"
+                title="Open the quest log"
               >
-                <InlineIcon name="send" /> Act
+                <span aria-hidden="true"><InlineIcon name="scroll" /></span>
+                {(gameState.game_state?.active_quests?.length ?? 0) > 0
+                  ? `${gameState.game_state.active_quests.length} quest${gameState.game_state.active_quests.length === 1 ? '' : 's'}`
+                  : 'Quests'}
               </button>
+              <span className="bg-surface-variant text-primary border border-outline-variant rounded-full px-2.5 py-1 font-mono font-semibold shrink-0 tabular-nums">Act {gameState.current_act}</span>
+              <span className="text-tertiary font-mono font-semibold shrink-0 tabular-nums">✦ {gameState.xp} XP</span>
             </div>
-            {/* Quick Actions - AI Suggestions + Static */}
-            <div className="flex gap-2 mt-2 flex-wrap">
-              {/* AI-generated suggestions */}
-              {actionSuggestions.length > 0 && (
-                <>
-                  {actionSuggestions.slice(0, 6).map((suggestion, idx) => (
+
+            {/* Top Collapsible Stage: Battlemap during combat, cached Scene Art otherwise */}
+            {inCombat && combatState?.encounter ? (
+              <BattleMap
+                encounter={combatState.encounter}
+                currentTurnId={combatState.current_turn_id || null}
+                roundNumber={combatState.round ?? combatState.encounter.round_number ?? 1}
+                isPlayerTurn={isPlayerTurn}
+                busy={combatBusy}
+                onMove={handleMove}
+                onAttack={handleAttack}
+                onOpenActions={() => setShowActions(true)}
+                onNextTurn={handleNextTurn}
+                onResolveEnemyTurn={handleResolveEnemyTurn}
+              />
+            ) : sceneImage ? (
+              <section aria-label="Scene illustration" className="rounded border border-outline-variant bg-surface-lowest overflow-hidden">
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-surface-low border-b border-outline-variant">
+                  <span className="text-xs font-bold text-on-surface truncate flex items-center gap-1.5">
+                    <Icon name="eye" size={14} className="text-primary shrink-0" />
+                    {sceneImage.label}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      key={`ai-${idx}`}
-                      onClick={() => { setActionInput(suggestion); setActionSuggestions([]); promptRef.current?.focus() }}
-                      className="max-w-full truncate rounded-full border border-parchment-600/70 px-3 py-1.5 text-xs text-parchment-300 transition-colors hover:bg-muted hover:text-foreground"
-                      title={`AI-suggested action: ${suggestion}`}
+                      onClick={() => setShowImages(true)}
+                      className="text-xs font-bold text-primary hover:underline"
                     >
-                      <InlineIcon name="sparkles" /> {suggestion}
+                      Image Studio
                     </button>
-                  ))}
-                </>
-              )}
-              {/* Static fallback suggestions (shown when no AI suggestions available) */}
-              {actionSuggestions.length === 0 && ['Look around', 'Check inventory', 'Check my stats'].map((q) => (
-                <button
-                  type="button"
-                  key={q}
-                  onClick={() => { setActionInput(q); promptRef.current?.focus() }}
-                  className="max-w-full truncate rounded-full border border-parchment-600/70 px-3 py-1.5 text-xs text-parchment-300 transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-          </form>
-        )}
-
-        {/* Combat strip: initiative order and your actions are distinct zones. */}
-        {inCombat && (
-          <section
-            className="panel p-3 sm:p-4 sticky bottom-2 z-20 bg-blood-900/40 backdrop-blur border-blood-500 animate-scale-in"
-            aria-label="Combat status"
-          >
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <h2 className="font-fantasy text-sm sm:text-base text-parchment-100 min-w-0 truncate">
-                <InlineIcon name="sword" /> Combat
-              </h2>
-              <span className="text-xs text-parchment-400 shrink-0">
-                Round {combatState?.round ?? combatState?.encounter?.round_number ?? 1}
-              </span>
-            </div>
-            {initiativeOrder.length > 0 && (
-              <ol className="flex gap-1.5 overflow-x-auto pb-1" aria-label="Initiative order">
-                {initiativeOrder.map((c) => {
-                  const isCurrent = c.id === combatState?.current_turn_id
-                  const down = c.current_hp <= 0
-                  return (
-                    <li
-                      key={c.id}
-                      aria-current={isCurrent ? 'true' : undefined}
-                      className={`shrink-0 rounded-md border px-2 py-1 text-xs ${
-                        isCurrent
-                          ? 'border-gold-500 bg-gold-900/30 text-gold-300'
-                          : c.side === 'player'
-                          ? 'border-arcane-600/60 bg-arcane-900/30 text-arcane-200'
-                          : 'border-parchment-700 bg-parchment-900/50 text-parchment-300'
-                      } ${down ? 'opacity-40 line-through' : ''}`}
+                    <button
+                      type="button"
+                      aria-label={sceneCollapsed ? 'Expand scene illustration' : 'Collapse scene illustration'}
+                      aria-expanded={!sceneCollapsed}
+                      onClick={() => setSceneCollapsed((v) => !v)}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-outline-variant bg-surface-lowest text-on-surface-variant hover:text-on-surface"
                     >
-                      <span aria-hidden="true">{c.side === 'player' ? '🧑' : '👹'}</span>{' '}
-                      <span className="font-medium">{c.name}</span>
-                      <span className="ml-1 text-parchment-500 tabular-nums">{c.initiative}</span>
-                    </li>
-                  )
-                })}
-              </ol>
-            )}
-            <div className="flex items-center justify-between gap-2 mt-2">
-              <p className="text-xs text-parchment-400 min-w-0 truncate">
-                {isPlayerTurn
-                  ? 'Your turn'
-                  : currentTurnCombatant
-                  ? `${currentTurnCombatant.name}'s turn`
-                  : 'Preparing the encounter…'}
-              </p>
-              {isPlayerTurn && combatState?.encounter && (
-                <button
-                  className="btn-primary text-sm px-3 py-1.5 shrink-0"
-                  onClick={() => setShowActions(true)}
-                  title="Grapple, Shove, Dodge, Dash, Disengage, Help, and more"
-                >
-                  <InlineIcon name="target" /> Actions
-                </button>
-              )}
-            </div>
-          </section>
-        )}
-      </div>
-
-      {/* Right Sidebar */}
-      <div className="w-full lg:w-80 lg:shrink-0 space-y-4">
-        {/* Character Info */}
-        <div className="panel">
-          <h2 className="font-fantasy text-lg text-parchment-200 mb-3">
-            {gameState.character.name}
-          </h2>
-          <div className="text-parchment-400 text-sm mb-4">
-            Level {gameState.character.level} {gameState.character.race} {gameState.character.char_class}
-            {gameState.character.background && (
-              <span className="text-parchment-500"> · {gameState.character.background}</span>
-            )}
-            {gameState.character.alignment && (
-              <span className="text-parchment-500"> · {ALIGNMENT_LABELS[gameState.character.alignment] ?? gameState.character.alignment}</span>
-            )}
-          </div>
-
-          {/* HP Bar */}
-          <div className="mb-3">
-            <div className="flex justify-between text-xs text-parchment-400 mb-1">
-              <span>❤ Health</span>
-              <span className="tabular-nums">{gameState.character.hp} / {gameState.character.max_hp}</span>
-            </div>
-            <div className="h-2 bg-parchment-900 rounded-full overflow-hidden">
-              <div
-                className={`h-full ${hpColor((gameState.character.hp / gameState.character.max_hp) * 100)} transition-all duration-500 ease-out`}
-                style={{ width: `${Math.max(0, Math.min(100, (gameState.character.hp / gameState.character.max_hp) * 100))}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Exhaustion indicator — shown only when afflicted (level > 0). */}
-          {(gameState.game_state?.exhaustion ?? 0) > 0 && (() => {
-            const ex = gameState.game_state?.exhaustion ?? 0
-            const tone = ex >= 5 ? 'blood' : ex >= 3 ? 'amber' : 'gold'
-            const pipTone = tone === 'blood' ? 'bg-blood-500' : tone === 'amber' ? 'bg-amber-500' : 'bg-gold-500'
-            const accent = tone === 'blood' ? 'text-blood-400' : tone === 'amber' ? 'text-amber-300' : 'text-gold-300'
-            return (
-              <button
-                onClick={() => setShowExhaustion(true)}
-                className="w-full text-left bg-blood-900/30 border border-blood-700/50 hover:border-blood-600 rounded-md px-2 py-1.5 mb-3 transition-colors"
-                title="View exhaustion details & adjust"
-              >
-                <div className="flex items-center justify-between">
-                  <span className={`text-xs font-semibold ${accent}`}>🥵 Exhaustion {ex}/6</span>
-                  <div className="flex gap-0.5">
-                    {[1, 2, 3, 4, 5, 6].map((n) => (
-                      <span
-                        key={n}
-                        className={`w-1.5 h-3 rounded-sm ${ex >= n ? pipTone : 'bg-parchment-800'}`}
-                      />
-                    ))}
+                      <Icon name={sceneCollapsed ? 'chevron-down' : 'chevron-up'} size={14} />
+                    </button>
                   </div>
                 </div>
-              </button>
-            )
-          })()}
+                {!sceneCollapsed && (
+                  <button
+                    type="button"
+                    onClick={() => setShowImages(true)}
+                    className="group relative block w-full h-28 sm:h-40 overflow-hidden text-left"
+                    title="Open the Image Studio"
+                  >
+                    <img
+                      src={sceneImage.url}
+                      alt={sceneImage.label}
+                      loading="lazy"
+                      className="w-full h-full object-cover transition-opacity duration-200 group-hover:opacity-95"
+                    />
+                  </button>
+                )}
+              </section>
+            ) : null}
 
-          {/* Survival indicator — shown only when running a food/water deficit. */}
-          {(() => {
-            const sv = gameState.game_state?.survival
-            const foodDays = sv?.days_without_food ?? 0
-            const waterDays = sv?.days_without_water ?? 0
-            if (foodDays <= 0 && waterDays <= 0) return null
-            const tone = waterDays > 0 ? 'blood' : 'amber'
-            const accent = tone === 'blood' ? 'text-blood-400' : 'text-amber-300'
-            return (
-              <button
-                onClick={() => setShowSurvival(true)}
-                className={`w-full text-left rounded-md px-2 py-1.5 mb-3 transition-colors border ${
-                  tone === 'blood'
-                    ? 'bg-blood-900/30 border-blood-700/50 hover:border-blood-600'
-                    : 'bg-amber-900/30 border-amber-700/50 hover:border-amber-600'
-                }`}
-                title="Track food & water, resolve a survival day"
-              >
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className={accent}>🍖 Survival</span>
-                  <span className="text-parchment-400">
-                    {foodDays > 0 && `🍖${foodDays}d`}
-                    {foodDays > 0 && waterDays > 0 && ' · '}
-                    {waterDays > 0 && `💧${waterDays}d`}
+            {/* Two-Column Chronicle + Hero/Dice Rail */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start flex-1 min-h-0">
+              {/* Left: Narrative Chronicle Column */}
+              <section aria-label="Adventure Chronicle" className="lg:col-span-8 flex flex-col gap-3 min-w-0">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-outline-variant pb-2">
+                  <h2 className="font-headline text-2xl sm:text-3xl font-bold text-on-surface truncate">
+                    {gameState.game_state?.location || gameState.world.name}
+                  </h2>
+                  <span className="font-mono text-xs text-on-surface-variant tabular-nums shrink-0">
+                    Act {gameState.current_act} · {gameState.xp} XP
                   </span>
                 </div>
-              </button>
-            )
-          })()}
 
-          {/* Location & quests (compact) */}
-          <div className="flex flex-wrap items-center gap-1.5 text-sm">
-            <span className="inline-flex items-center gap-1 min-w-0 max-w-full bg-parchment-900/40 border border-parchment-800/60 rounded-md px-2 py-1 text-parchment-300" title={gameState.game_state?.location || 'Unknown'}>
-              <span aria-hidden="true"><InlineIcon name="map" /></span>
-              <span className="truncate">{gameState.game_state?.location || 'Unknown'}</span>
-            </span>
-            <button
-              onClick={() => setShowQuests(true)}
-              className="inline-flex items-center gap-1 bg-parchment-900/40 hover:bg-parchment-900/70 border border-parchment-800/60 rounded-md px-2 py-1 text-xs text-parchment-300 transition-colors"
-              title="Open the quest log"
-            >
-              <span aria-hidden="true"><InlineIcon name="scroll" /></span>
-              {gameState.game_state?.active_quests?.length ?? 0} active
-            </button>
-          </div>
+                <MessageScroller key={gid} compact={inCombat}>
+                  {story.map((entry, i) => (
+                    <article
+                      key={`${entry.timestamp}-${i}`}
+                      className={`animate-fade-in ${
+                        entry.role === 'dm'
+                          ? 'rounded border border-outline-variant bg-surface-lowest p-4 sm:p-5 text-on-surface'
+                          : entry.role === 'system'
+                          ? 'border-l-2 border-primary bg-surface-low/60 px-3.5 py-2 rounded-r'
+                          : 'rounded border border-outline-variant bg-surface-low px-4 py-3 ml-auto w-fit max-w-[92%]'
+                      }`}
+                    >
+                      <div className={`text-xs mb-1.5 font-bold uppercase tracking-wide flex items-center gap-1.5 ${
+                        entry.role === 'dm'
+                          ? 'text-primary'
+                          : entry.role === 'system'
+                          ? 'text-on-surface-variant'
+                          : 'text-on-surface-variant'
+                      }`}>
+                        {entry.role === 'dm' ? <><InlineIcon name="sword" /> Dungeon Master</>
+                          : entry.role === 'system' ? <><InlineIcon name="info" /> System</>
+                          : <><InlineIcon name="user" /> {gameState.character.name}</>}
+                      </div>
+                      <div
+                        className={`whitespace-pre-wrap break-words ${
+                          entry.role === 'dm'
+                            ? 'text-[15px] sm:text-base leading-7 text-on-surface'
+                            : entry.role === 'system'
+                            ? 'font-mono text-xs leading-5 text-on-surface-variant'
+                            : 'text-sm sm:text-[15px] leading-6 text-on-surface'
+                        }`}
+                      >
+                        {entry.content}
+                      </div>
+                    </article>
+                  ))}
 
-          {/* Act & XP */}
-          <div className="flex justify-between items-center mt-3 text-sm">
-            <span className="bg-arcane-700/50 text-arcane-300 px-2 py-0.5 rounded-md text-xs font-semibold">Act {gameState.current_act}</span>
-            <span className="text-gold-400 font-semibold">✦ {gameState.xp} XP</span>
-          </div>
-
-          {/* Feats & ASI indicator — mirrors how alignment/background are shown.
-              Clicking opens the Feats panel. The gold ASI badge is the headline
-              "you have an ability score improvement to spend" prompt. */}
-          {featStatus && (
-            <button
-              onClick={() => setShowFeats(true)}
-              className="w-full flex items-center justify-between mt-2 bg-parchment-900/40 hover:bg-parchment-900/70 border border-parchment-800/60 rounded-md px-2 py-1.5 text-xs transition-colors"
-              title="View feats, ASI status & learn available feats"
-            >
-              <span className="text-parchment-300">
-                🏆 <span className="text-parchment-400">{featStatus.feats.length}</span> feat{featStatus.feats.length === 1 ? '' : 's'}
-              </span>
-              {featStatus.asi_available > 0 ? (
-                <span className="bg-gold-900/50 text-gold-300 border border-gold-700/50 px-1.5 py-0.5 rounded font-semibold animate-pulse">
-                  ✦ {featStatus.asi_available} ASI ready
-                </span>
-              ) : (
-                <span className="text-parchment-600">
-                  {featStatus.next_asi_level ? `next ASI at Lv ${featStatus.next_asi_level}` : 'no further ASIs'}
-                </span>
-              )}
-            </button>
-          )}
-        </div>
-
-        {/* Equipment & Combat Stats */}
-        {equipmentStats && (
-          <div className="panel">
-            <h3 className="font-fantasy text-base text-parchment-200 mb-2">⚔️ Equipment</h3>
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs text-parchment-500">Armor Class</span>
-              <span className="text-xl font-bold text-arcane-300">{equipmentStats.armor_class}</span>
-            </div>
-            <div className="space-y-1.5 text-sm">
-              <div className="flex justify-between">
-                <span className="text-parchment-500">Weapon</span>
-                <span className="text-parchment-200 text-right">
-                  {equipmentStats.weapon ?? '—'}
-                  {equipmentStats.weapon_magic_bonus > 0 && (
-                    <span className="text-gold-400"> +{equipmentStats.weapon_magic_bonus}</span>
+                  {streamingText && (
+                    <article className="rounded border border-primary bg-surface-lowest p-4 sm:p-5 text-on-surface">
+                      <div className="text-xs text-primary mb-1.5 font-bold uppercase tracking-wide flex items-center gap-1.5">
+                        <InlineIcon name="sword" /> Dungeon Master
+                        <span className="ml-1 font-mono text-[11px] normal-case text-on-surface-variant animate-pulse">narrating…</span>
+                      </div>
+                      <div className="text-[15px] sm:text-base leading-7 whitespace-pre-wrap break-words">
+                        {streamingText}
+                        <span className="inline-block w-2 h-4 ml-0.5 bg-primary animate-pulse align-middle" />
+                      </div>
+                    </article>
                   )}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-parchment-500">Armor</span>
-                <span className="text-parchment-200">{equipmentStats.body_armor ?? 'Unarmored'}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-parchment-500">Shield</span>
-                <span className="text-parchment-200">{equipmentStats.shield ?? '—'}</span>
-              </div>
-            </div>
-            {equipmentStats.attacks.length > 0 && (
-              <div className="mt-3 pt-2 border-t border-parchment-800/60 space-y-1">
-                <span className="text-xs text-parchment-500">Attacks</span>
-                {equipmentStats.attacks.map((atk, i) => (
-                  <div key={i} className="flex justify-between text-xs text-parchment-300">
-                    <span>{atk.ranged ? '🏹 ' : '🗡️ '}{atk.name}</span>
-                    <span className="font-mono">
-                      +{atk.attack_bonus} · {atk.damage_dice_count > 0
-                        ? `${atk.damage_dice_count}d${atk.damage_dice_sides}${atk.damage_bonus >= 0 ? '+' : ''}${atk.damage_bonus}`
-                        : `${atk.damage_bonus}`}
-                    </span>
+
+                  {loading && !streamingText && (
+                    <div className="text-on-surface-variant animate-pulse text-center py-4 text-sm font-medium">
+                      <InlineIcon name="d20" /> The DM considers your actions...
+                    </div>
+                  )}
+
+                  {story.length === 0 && !streamingText && !loading && (
+                    <div className="text-on-surface-variant text-sm text-center py-6 rounded border border-dashed border-outline-variant bg-surface-low">
+                      The page is blank. Describe what you do to begin.
+                    </div>
+                  )}
+
+                  <SkillCheckResolutionCard
+                    resolution={skillCheckResolution}
+                    onDismiss={() => setSkillCheckResolution(null)}
+                  />
+
+                  {gameEvents.map(({ uid, event }, idx) => {
+                    const isCollapsed = collapsedEvents.has(uid)
+                      ? true
+                      : expandedEvents.has(uid)
+                        ? false
+                        : shouldCollapse(idx, gameEvents.length, EXPAND_RECENT)
+                    return (
+                      <GameEventRenderer
+                        key={`${event.type}-${uid}`}
+                        event={event}
+                        gameId={gid}
+                        animate
+                        collapsed={isCollapsed}
+                        onDismiss={() => setGameEvents((prev) => prev.filter((t) => t.uid !== uid))}
+                        onToggleCollapse={() => {
+                          if (isCollapsed) {
+                            setCollapsedEvents((s) => { const n = new Set(s); n.delete(uid); return n })
+                            setExpandedEvents((s) => new Set(s).add(uid))
+                          } else {
+                            setExpandedEvents((s) => { const n = new Set(s); n.delete(uid); return n })
+                            setCollapsedEvents((s) => new Set(s).add(uid))
+                          }
+                        }}
+                      />
+                    )
+                  })}
+                </MessageScroller>
+
+                {/* Docked Composer (hidden in combat — replaced by BattleMap Action Dock) */}
+                {!inCombat && (
+                  <form
+                    className="panel shrink-0 p-3 sm:p-4 focus-within:border-primary"
+                    onSubmit={(e) => { e.preventDefault(); void handleAction() }}
+                    aria-label="Take an action"
+                  >
+                    <label htmlFor="action-input" className="sr-only">What do you do?</label>
+                    <div className="flex items-start gap-2">
+                      <textarea
+                        ref={promptRef}
+                        id="action-input"
+                        rows={2}
+                        className="min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm sm:text-base text-on-surface placeholder:text-on-surface-variant focus:outline-none"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                            e.preventDefault()
+                            e.currentTarget.form?.requestSubmit()
+                          }
+                        }}
+                        value={actionInput}
+                        onChange={(e) => setActionInput(e.target.value)}
+                        placeholder="What do you do?"
+                        disabled={loading}
+                        autoComplete="off"
+                      />
+                      <button
+                        type="submit"
+                        className="btn-primary px-3.5 sm:px-5 shrink-0 text-sm"
+                        disabled={loading || !actionInput.trim()}
+                      >
+                        <InlineIcon name="send" /> Act
+                      </button>
+                    </div>
+                    <div className="flex gap-1.5 mt-2 flex-wrap">
+                      {actionSuggestions.length > 0 && actionSuggestions.slice(0, 6).map((suggestion, idx) => (
+                        <button
+                          type="button"
+                          key={`ai-${idx}`}
+                          onClick={() => { setActionInput(suggestion); setActionSuggestions([]); promptRef.current?.focus() }}
+                          className="max-w-full truncate rounded-full border border-outline-variant bg-surface-low px-3 py-1 text-xs font-bold text-on-surface transition-colors duration-state-change hover:border-primary hover:bg-surface-variant hover:text-primary"
+                          title={`Suggested action: ${suggestion}`}
+                        >
+                          <InlineIcon name="sparkles" /> {suggestion}
+                        </button>
+                      ))}
+                      {actionSuggestions.length === 0 && ['Look around', 'Check inventory', 'Check my stats'].map((q) => (
+                        <button
+                          type="button"
+                          key={q}
+                          onClick={() => { setActionInput(q); promptRef.current?.focus() }}
+                          className="max-w-full truncate rounded-full border border-outline-variant bg-surface-low px-3 py-1 text-xs font-bold text-on-surface-variant transition-colors duration-state-change hover:border-primary hover:text-primary"
+                        >
+                          {q}
+                        </button>
+                      ))}
+                    </div>
+                  </form>
+                )}
+              </section>
+
+              {/* Right: Hero Ledger + Combat Tracker + Quick Dice Tray */}
+              <aside aria-label="Hero Ledger and Dice Tray" className="lg:col-span-4 space-y-4 min-w-0">
+                {/* Hero Ledger */}
+                <div className="panel p-4">
+                  <div className="flex items-start justify-between gap-2 mb-3 border-b border-outline-variant pb-2">
+                    <div className="min-w-0">
+                      <h2 className="font-headline text-xl font-bold text-on-surface truncate">
+                        {gameState.character.name}
+                      </h2>
+                      <p className="text-xs text-on-surface-variant truncate">
+                        Level {gameState.character.level} {gameState.character.race} {gameState.character.char_class}
+                        {gameState.character.alignment && ` · ${ALIGNMENT_LABELS[gameState.character.alignment] ?? gameState.character.alignment}`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('sheet')}
+                      className="text-xs font-bold text-primary hover:underline shrink-0"
+                    >
+                      Sheet
+                    </button>
                   </div>
-                ))}
-              </div>
-            )}
+
+                  {/* HP Bar */}
+                  <div className="mb-3">
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="font-bold text-on-surface-variant">Health</span>
+                      <span className="font-mono font-semibold text-on-surface tabular-nums">
+                        {gameState.character.hp} / {gameState.character.max_hp}
+                      </span>
+                    </div>
+                    <div className="h-2 bg-surface-container-highest rounded-full overflow-hidden">
+                      <div
+                        className={`h-full ${hpColor((gameState.character.hp / gameState.character.max_hp) * 100)} transition-all duration-500 ease-out`}
+                        style={{ width: `${Math.max(0, Math.min(100, (gameState.character.hp / gameState.character.max_hp) * 100))}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Exhaustion indicator */}
+                  {(gameState.game_state?.exhaustion ?? 0) > 0 && (() => {
+                    const ex = gameState.game_state?.exhaustion ?? 0
+                    const pipTone = ex >= 5 ? 'bg-secondary' : ex >= 3 ? 'bg-warning' : 'bg-primary'
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setShowExhaustion(true)}
+                        className="w-full text-left bg-blood-900 border border-secondary/40 rounded px-2.5 py-1.5 mb-2.5 transition-colors hover:border-secondary"
+                        title="View exhaustion details & adjust"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-xs font-semibold text-secondary tabular-nums">Exhaustion {ex}/6</span>
+                          <div className="flex gap-0.5">
+                            {[1, 2, 3, 4, 5, 6].map((n) => (
+                              <span
+                                key={n}
+                                className={`w-1.5 h-3 rounded-sm ${ex >= n ? pipTone : 'bg-surface-container-highest'}`}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      </button>
+                    )
+                  })()}
+
+                  {/* Survival indicator */}
+                  {(() => {
+                    const sv = gameState.game_state?.survival
+                    const foodDays = sv?.days_without_food ?? 0
+                    const waterDays = sv?.days_without_water ?? 0
+                    if (foodDays <= 0 && waterDays <= 0) return null
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setShowSurvival(true)}
+                        className="w-full text-left rounded px-2.5 py-1.5 mb-2.5 border border-warning/40 bg-surface-low text-xs font-mono font-semibold text-warning hover:border-warning transition-colors"
+                      >
+                        Survival: {foodDays > 0 && `Food ${foodDays}d`}{foodDays > 0 && waterDays > 0 && ' · '}{waterDays > 0 && `Water ${waterDays}d`}
+                      </button>
+                    )
+                  })()}
+
+                  {/* Stat Grid */}
+                  <div className="grid grid-cols-3 gap-2 mb-3 text-center">
+                    <div className="rounded border border-outline-variant bg-surface-low py-1.5 px-2">
+                      <div className="text-[10px] font-bold uppercase text-on-surface-variant">AC</div>
+                      <div className="font-mono text-sm font-semibold text-on-surface tabular-nums">
+                        {equipmentStats?.armor_class ?? gameState.character.armor_class ?? '—'}
+                      </div>
+                    </div>
+                    <div className="rounded border border-outline-variant bg-surface-low py-1.5 px-2">
+                      <div className="text-[10px] font-bold uppercase text-on-surface-variant">Act</div>
+                      <div className="font-mono text-sm font-semibold text-primary tabular-nums">{gameState.current_act}</div>
+                    </div>
+                    <div className="rounded border border-outline-variant bg-surface-low py-1.5 px-2">
+                      <div className="text-[10px] font-bold uppercase text-on-surface-variant">XP</div>
+                      <div className="font-mono text-sm font-semibold text-tertiary tabular-nums">{gameState.xp}</div>
+                    </div>
+                  </div>
+
+                  {/* Location & Quests */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="inline-flex items-center gap-1 min-w-0 max-w-full bg-surface-low border border-outline-variant rounded px-2 py-1 text-on-surface-variant" title={gameState.game_state?.location || 'Unknown'}>
+                      <InlineIcon name="map" />
+                      <span className="truncate">{gameState.game_state?.location || 'Unknown'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('quests')}
+                      className="inline-flex items-center gap-1 bg-surface-low hover:bg-surface-variant border border-outline-variant rounded px-2 py-1 text-xs font-bold text-on-surface transition-colors"
+                    >
+                      <InlineIcon name="scroll" />
+                      {gameState.game_state?.active_quests?.length ?? 0} active
+                    </button>
+                  </div>
+
+                  {/* Feats & ASI indicator */}
+                  {featStatus && (
+                    <button
+                      type="button"
+                      onClick={() => setShowFeats(true)}
+                      className="w-full flex items-center justify-between mt-2.5 bg-surface-low hover:bg-surface-variant border border-outline-variant rounded px-2.5 py-1.5 text-xs transition-colors"
+                    >
+                      <span className="font-bold text-on-surface tabular-nums">
+                        {featStatus.feats.length} feat{featStatus.feats.length === 1 ? '' : 's'}
+                      </span>
+                      {featStatus.asi_available > 0 ? (
+                        <span className="font-mono font-semibold text-primary">
+                          ✦ {featStatus.asi_available} ASI ready
+                        </span>
+                      ) : (
+                        <span className="font-mono text-on-surface-variant">
+                          {featStatus.next_asi_level ? `Next ASI Lv ${featStatus.next_asi_level}` : 'Max ASIs'}
+                        </span>
+                      )}
+                    </button>
+                  )}
+
+                  {/* Quick Weapon Summary */}
+                  {equipmentStats && equipmentStats.attacks.length > 0 && (
+                    <div className="mt-3 pt-2.5 border-t border-outline-variant space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">Attacks</span>
+                      {equipmentStats.attacks.map((atk, i) => (
+                        <div key={i} className="flex justify-between text-xs text-on-surface">
+                          <span className="flex items-center gap-1">
+                            <Icon name={atk.ranged ? 'bow' : 'sword'} size={12} className="text-secondary" />
+                            {atk.name}
+                          </span>
+                          <span className="font-mono font-semibold tabular-nums text-on-surface-variant">
+                            +{atk.attack_bonus} · {atk.damage_dice_count > 0
+                              ? `${atk.damage_dice_count}d${atk.damage_dice_sides}${atk.damage_bonus >= 0 ? '+' : ''}${atk.damage_bonus}`
+                              : `${atk.damage_bonus}`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Combat Tracker */}
+                {inCombat && combatState?.encounter && (
+                  <Suspense fallback={<PanelLoader />}>
+                    <CombatTracker
+                      combatants={combatState.encounter.combatants}
+                      currentTurnId={combatState.current_turn_id || null}
+                      roundNumber={combatState.round || 1}
+                      isPlayerTurn={isPlayerTurn}
+                      onAttack={handleAttack}
+                      onNextTurn={handleNextTurn}
+                    />
+                  </Suspense>
+                )}
+
+                {/* Quick Dice Tray */}
+                <DiceTray
+                  onLogRoll={(text) => {
+                    addToStory({
+                      role: 'system',
+                      content: text,
+                      timestamp: new Date().toISOString(),
+                    })
+                  }}
+                />
+              </aside>
+            </div>
           </div>
         )}
 
-        {/* Combat Tracker - Only show during combat */}
-        {inCombat && combatState?.encounter && (
-          <Suspense fallback={<PanelLoader />}>
-            <CombatTracker
-              combatants={combatState.encounter.combatants}
-              currentTurnId={combatState.current_turn_id || null}
-              roundNumber={combatState.round || 1}
-              isPlayerTurn={isPlayerTurn}
-              onAttack={handleAttack}
-              onNextTurn={handleNextTurn}
-            />
-          </Suspense>
+        {/* TAB: Character & Gear */}
+        {activeTab === 'sheet' && (
+          <CharacterSheetWorkspace
+            characterId={gameState.character.id}
+            fallbackName={gameState.character.name}
+            fallbackRace={gameState.character.race}
+            fallbackClass={gameState.character.char_class}
+            fallbackLevel={gameState.character.level}
+            fallbackHp={gameState.character.hp}
+            fallbackMaxHp={gameState.character.max_hp}
+            fallbackBackground={gameState.character.background}
+            fallbackAlignment={gameState.character.alignment}
+            conditions={gameState.game_state?.conditions ?? []}
+            equipmentStats={equipmentStats}
+            onHpOrGearChange={async () => {
+              const state = await getGameState(gameState.game_id)
+              setGameState(state)
+              await refreshEquipmentStats()
+            }}
+            onOpenPanel={(panel) => {
+              if (panel === 'spells') setShowSpells(true)
+              else if (panel === 'feats') setShowFeats(true)
+              else if (panel === 'subclass') setShowSubclass(true)
+              else if (panel === 'background') setShowBackground(true)
+              else if (panel === 'alignment') setShowAlignment(true)
+              else if (panel === 'languages') setShowLanguages(true)
+            }}
+          />
         )}
-      </div>
+
+        {/* TAB: Quests */}
+        {activeTab === 'quests' && (
+          <QuestLogWorkspace
+            gameId={gameState.game_id}
+            currentAct={gameState.current_act}
+            location={gameState.game_state?.location ?? ''}
+            visitedLocations={gameState.game_state?.visited_locations ?? []}
+            conditions={gameState.game_state?.conditions ?? []}
+            onNarration={(entry) => addToStory(entry)}
+            onAskRecap={() => {
+              setActiveTab('chronicle')
+              void handleAction('Give me a brief recap of our current quests, key NPCs, and recent events.')
+            }}
+          />
+        )}
+      </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-outline-variant bg-surface-lowest grid grid-cols-4"
+      >
+        {([
+          { id: 'chronicle', label: 'Chronicle', icon: 'sword' as IconName },
+          { id: 'sheet', label: 'Sheet', icon: 'user' as IconName },
+          { id: 'quests', label: 'Quests', icon: 'book' as IconName },
+        ] as const).map((item) => {
+          const active = activeTab === item.id
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-current={active ? 'page' : undefined}
+              onClick={() => setActiveTab(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-bold transition-colors ${
+                active ? 'text-primary bg-surface-variant/60' : 'text-on-surface-variant'
+              }`}
+            >
+              <Icon name={item.icon} size={18} />
+              {item.label}
+            </button>
+          )
+        })}
+        <button
+          type="button"
+          onClick={() => setSidebarOpen(true)}
+          className="flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-bold text-on-surface-variant"
+        >
+          <Icon name="layers" size={18} />
+          Tools
+        </button>
+      </nav>
 
       {/* World Map overlay */}
       {showMap && (

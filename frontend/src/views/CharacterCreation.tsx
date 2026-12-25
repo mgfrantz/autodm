@@ -1,4 +1,5 @@
 import { InlineIcon } from '../components/Icon'
+import ThemeToggle from '../components/ThemeToggle'
 /**
  * Character creation wizard (AutoDM UI phase 4).
  *
@@ -320,9 +321,19 @@ export default function CharacterCreation() {
 
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-8 view-enter">
-      <header className="mb-4 sm:mb-6 animate-slide-up">
-        <h1 className="font-fantasy text-3xl sm:text-4xl text-parchment-200">Create Your Hero</h1>
-        <p className="text-parchment-400 text-sm mt-1">
+      <header className="mb-5 sm:mb-6 border-b border-outline-variant pb-4 animate-slide-up">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="text-xs font-bold text-on-surface-variant hover:text-primary transition-colors"
+          >
+            ← Back to Campaigns
+          </button>
+          <ThemeToggle />
+        </div>
+        <h1 className="font-headline text-3xl sm:text-4xl font-bold text-on-surface">Create Your Hero</h1>
+        <p className="text-on-surface-variant text-sm mt-1">
           A four-chapter prologue before your first adventure.
         </p>
       </header>

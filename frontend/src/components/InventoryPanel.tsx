@@ -17,7 +17,7 @@ const RARITY_COLOR: Record<string, string> = {
   common: 'text-parchment-300',
   uncommon: 'text-leaf-300',
   rare: 'text-arcane-300',
-  very_rare: 'text-purple-300',
+  very_rare: 'text-purple-700 dark:text-purple-300',
   legendary: 'text-gold-300',
 }
 

@@ -32,13 +32,13 @@ const FILTERS: { key: FilterKey; label: string; icon: string }[] = [
 
 const STATUS_STYLES: Record<QuestStatus, string> = {
   active: 'border-arcane-600/50 bg-arcane-900/20',
-  completed: 'border-green-600/40 bg-green-900/20',
+  completed: 'border-leaf-700 bg-leaf-900',
   failed: 'border-blood-600/40 bg-blood-900/20',
 }
 
 const STATUS_BADGE: Record<QuestStatus, string> = {
   active: 'bg-arcane-900/60 text-arcane-300',
-  completed: 'bg-green-900/60 text-green-300',
+  completed: 'bg-leaf-800 text-leaf-200',
   failed: 'bg-blood-900/60 text-blood-300',
 }
 

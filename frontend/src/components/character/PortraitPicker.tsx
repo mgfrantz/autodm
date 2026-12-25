@@ -46,7 +46,7 @@ export default function PortraitPicker({ selected, onSelect }: PortraitPickerPro
               >
                 <PortraitGlyph
                   id={p.id}
-                  className="h-12 w-12 rounded-md bg-parchment-900"
+                  className="h-12 w-12 rounded bg-[#171B1B]"
                 />
                 <span className="text-[10px] sm:text-xs text-parchment-300 leading-tight text-center">{p.label}</span>
               </span>
