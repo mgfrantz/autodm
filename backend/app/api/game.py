@@ -147,9 +147,22 @@ def _combatant_roster_for_dm(game_state: dict[str, Any]) -> str:
             return ""
 
         lines = ["COMBATANT_ROSTER:"]
+        player_c = next((x for x in encounter.combatants if x.id == "player"), None)
         for c in encounter.combatants:
+            pos_info = ""
+            if c.x is not None and c.y is not None:
+                pos_info = f" | Pos: ({c.x},{c.y})"
+                if (
+                    c.id != "player"
+                    and player_c is not None
+                    and player_c.x is not None
+                    and player_c.y is not None
+                ):
+                    from app.engine.battlemap import distance_feet
+                    dist = distance_feet(player_c.x, player_c.y, c.x, c.y)
+                    pos_info += f" | Dist: {dist} ft"
             lines.append(
-                f"  - ID: {c.id} | {c.name} ({c.side}) | HP: {c.current_hp}/{c.max_hp} | AC: {c.armor_class}"
+                f"  - ID: {c.id} | {c.name} ({c.side}) | HP: {c.current_hp}/{c.max_hp} | AC: {c.armor_class}{pos_info}"
             )
         lines.append("Use these IDs in combat game_actions (attack, damage).")
         return "\n".join(lines)

@@ -45,8 +45,20 @@ thresholds for all nonnegative XP, including monotonicity and the level cap.
 Proficiency and fallback attack bonuses are checked across levels 1–20.
 
 **Save and load** — A temporary SQLite database exercises a save, mutations
-and a reload with nested character and story data. Older snapshots missing
+and a reload with nested character and story data (including tactical battlemap
+tiles and combatant grid coordinates). Older snapshots missing
 classes, alignment or spent hit dice retain the live values for missing fields.
+
+**Battlemap movement & grid** — Z3 proves the Chebyshev 5-ft distance axioms
+(non-negativity, symmetry, identity of indiscernibles, triangle inequality, and
+multiples of 5) and the movement-budget invariant (`0 <= available_after <=
+speed + bonus`). On two bounded 4×4 grids with obstacles, cover, difficult
+terrain, allies, and enemies, `find_reachable_tiles` is compared against an
+independent iterative relaxation oracle across budgets 0–30 ft (including global
+difficult terrain and no diagonal corner-cutting). Separate checks confirm that
+rejected moves leave `(x, y)` and `movement_used` untouched, and that
+`generate_battlemap` places unique, passable, connected positions across all 8
+themes and 1–6 enemies.
 
 ## Where the guarantees end
 

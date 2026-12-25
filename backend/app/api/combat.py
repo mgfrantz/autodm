@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.models.database import get_db
 from app.models.models import GameSave, Character
 from app.engine.combat import Encounter, Combatant, Attack, AttackResult
+from app.engine import battlemap as battlemap_mod
 from app.engine import conditions as conditions_mod
 from app.engine import environment as environment_mod
 from app.engine.dice import ability_modifier, proficiency_bonus
@@ -49,6 +50,14 @@ class AttackRequest(BaseModel):
     attack_name: str  # Name of the attack to use
     advantage: bool = False
     disadvantage: bool = False
+    enforce_range: bool = False
+
+
+class MoveRequest(BaseModel):
+    """Request to move a combatant on the tactical battlemap."""
+    combatant_id: str
+    to_x: int
+    to_y: int
 
 
 class ConditionRequest(BaseModel):
@@ -136,6 +145,13 @@ def start_combat(game_id: int, request: StartCombatRequest, db: Session = Depend
 
     # Attach the current scene environment so combat respects weather/light.
     encounter.set_environment(_environment_from_state(game_state))
+
+    # Generate a deterministic themed 5-ft tactical battlemap and place tokens.
+    encounter.battlemap = battlemap_mod.generate_battlemap(
+        game_state.get("location", "Battleground"),
+        encounter.environment,
+        encounter.combatants,
+    )
 
     # Carry over any lair actions declared on the first enemy (a boss fighting
     # in its lair). Lair actions fire on initiative 20 each round.
@@ -268,14 +284,19 @@ def make_attack(game_id: int, request: AttackRequest, db: Session = Depends(get_
     if not attack:
         raise HTTPException(status_code=400, detail=f"Attack '{request.attack_name}' not found")
 
-    # Resolve the attack
-    result = encounter.resolve_attack(
-        attacker=attacker,
-        target=target,
-        attack=attack,
-        advantage=request.advantage,
-        disadvantage=request.disadvantage,
-    )
+    # Resolve the attack (enforce range + half cover when requested by the map UI)
+    try:
+        result = encounter.resolve_attack(
+            attacker=attacker,
+            target=target,
+            attack=attack,
+            advantage=request.advantage,
+            disadvantage=request.disadvantage,
+            enforce_range=request.enforce_range,
+            apply_cover=request.enforce_range,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     # Save updated encounter
     game_state["combat"] = encounter.to_dict()
@@ -338,6 +359,146 @@ def make_attack(game_id: int, request: AttackRequest, db: Session = Depends(get_
     if loot_drop is not None and not loot_drop.is_empty:
         response["loot"] = loot_drop.to_dict()
     return response
+
+
+@router.post("/{game_id}/combat/move")
+def move_on_battlemap(game_id: int, request: MoveRequest, db: Session = Depends(get_db)):
+    """Move a combatant on the active encounter's tactical battlemap."""
+    save = db.query(GameSave).filter(GameSave.id == game_id).first()
+    if not save:
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    game_state, encounter = _load_active_encounter(save)
+    encounter.set_environment(_environment_from_state(game_state))
+
+    actor = next((c for c in encounter.combatants if c.id == request.combatant_id), None)
+    if not actor:
+        raise HTTPException(status_code=404, detail=f"Combatant {request.combatant_id} not found")
+
+    if encounter.started and encounter.current_combatant and encounter.current_combatant.id != actor.id:
+        raise HTTPException(status_code=400, detail="It is not this combatant's turn")
+
+    try:
+        move_res = battlemap_mod.move_combatant(encounter, actor, request.to_x, request.to_y)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    _persist_encounter(save, game_state, encounter, db)
+
+    return {
+        "result": move_res.to_dict(),
+        "encounter": encounter.to_dict(),
+        "combat_active": encounter.is_active,
+        "current_turn_id": encounter.current_combatant.id if encounter.current_combatant else None,
+        "round": encounter.round_number,
+    }
+
+
+@router.post("/{game_id}/combat/enemy-turn")
+def resolve_enemy_turn(game_id: int, db: Session = Depends(get_db)):
+    """Execute the active enemy's tactical move/attack and advance the turn."""
+    save = db.query(GameSave).filter(GameSave.id == game_id).first()
+    if not save:
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    game_state, encounter = _load_active_encounter(save)
+    encounter.set_environment(_environment_from_state(game_state))
+
+    actor = encounter.current_combatant
+    if actor is None or actor.side != "enemy" or not actor.is_alive:
+        raise HTTPException(status_code=400, detail="Not an enemy's turn")
+
+    player = next((c for c in encounter.combatants if c.side == "player" and c.is_alive), None)
+    if player is None:
+        game_state["in_combat"] = False
+        _persist_encounter(save, game_state, encounter, db)
+        return {
+            "actor": actor.name,
+            "moved": None,
+            "attack": None,
+            "description": "No living player target remains.",
+            "encounter": encounter.to_dict(),
+            "combat_active": False,
+            "winner": encounter.winner,
+            "current_turn": None,
+            "current_turn_id": None,
+            "round": encounter.round_number,
+        }
+
+    chosen_attack = actor.attacks[0] if actor.attacks else Attack(
+        name="Unarmed Strike",
+        attack_bonus=ability_modifier(actor.strength),
+        damage_dice_count=1,
+        damage_dice_sides=4,
+        damage_bonus=max(0, ability_modifier(actor.strength)),
+        damage_type="bludgeoning",
+    )
+
+    move_res = None
+    descriptions: list[str] = []
+    has_positions = (
+        encounter.battlemap is not None
+        and actor.x is not None
+        and actor.y is not None
+        and player.x is not None
+        and player.y is not None
+    )
+    if has_positions:
+        dist = battlemap_mod.distance_feet(actor.x, actor.y, player.x, player.y)
+        max_range = battlemap_mod.attack_range_ft(chosen_attack)
+        if dist > max_range:
+            step = battlemap_mod.choose_enemy_step(encounter, actor, player)
+            if step is not None:
+                move_res = battlemap_mod.move_combatant(encounter, actor, step[0], step[1])
+                descriptions.append(move_res.description)
+
+    attack_summary = None
+    can_attack = True
+    if has_positions:
+        dist_after = battlemap_mod.distance_feet(actor.x, actor.y, player.x, player.y)
+        can_attack = dist_after <= battlemap_mod.attack_range_ft(chosen_attack)
+
+    if can_attack:
+        attack_res = encounter.resolve_attack(
+            attacker=actor,
+            target=player,
+            attack=chosen_attack,
+            apply_cover=bool(encounter.battlemap),
+        )
+        descriptions.append(attack_res.description)
+        attack_summary = {
+            "attacker": actor.name,
+            "target": player.name,
+            "attack": chosen_attack.name,
+            "hit": attack_res.hit,
+            "critical": attack_res.critical,
+            "critical_miss": attack_res.critical_miss,
+            "damage": attack_res.damage,
+            "target_remaining_hp": attack_res.target_remaining_hp,
+            "description": attack_res.description,
+        }
+    elif not descriptions:
+        descriptions.append(f"{actor.name} cannot reach {player.name} and holds position.")
+
+    if encounter.is_active:
+        encounter.next_turn()
+    else:
+        game_state["in_combat"] = False
+
+    _persist_encounter(save, game_state, encounter, db)
+
+    return {
+        "actor": actor.name,
+        "moved": move_res.to_dict() if move_res else None,
+        "attack": attack_summary,
+        "description": " ".join(descriptions),
+        "encounter": encounter.to_dict(),
+        "combat_active": encounter.is_active,
+        "winner": encounter.winner if not encounter.is_active else None,
+        "current_turn": encounter.current_combatant.name if encounter.current_combatant else None,
+        "current_turn_id": encounter.current_combatant.id if encounter.current_combatant else None,
+        "round": encounter.round_number,
+    }
 
 
 @router.post("/{game_id}/combat/end")

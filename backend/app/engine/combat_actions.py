@@ -465,10 +465,31 @@ def attempt_shove(
     if option == "prone":
         target.add_condition("prone")
         outcome = f"{target.name} is knocked prone"
+        details: dict[str, Any] = {
+            "contest": contest.to_dict(),
+            "option": option,
+            "target_id": target.id,
+        }
     else:
-        # No grid is tracked; record the push narratively + consume movement.
+        from app.engine import battlemap as battlemap_mod
+
+        pushed_to = battlemap_mod.push_combatant(encounter, attacker, target, feet=5)
         attacker.movement_used += min(5, attacker.available_movement)
-        outcome = f"{target.name} is shoved 5 ft away"
+        if pushed_to is not None:
+            outcome = f"{target.name} is shoved 5 ft away to ({pushed_to[0]}, {pushed_to[1]})"
+            details = {
+                "contest": contest.to_dict(),
+                "option": option,
+                "target_id": target.id,
+                "pushed_to": list(pushed_to),
+            }
+        else:
+            outcome = f"{target.name} is shoved 5 ft away"
+            details = {
+                "contest": contest.to_dict(),
+                "option": option,
+                "target_id": target.id,
+            }
     msg = (
         f"{attacker.name} shoves {target.name} — {outcome} "
         f"(Athletics {contest.attacker_total} vs {def_skill.capitalize()} "
@@ -479,11 +500,7 @@ def attempt_shove(
         action="shove",
         success=True,
         description=msg,
-        details={
-            "contest": contest.to_dict(),
-            "option": option,
-            "target_id": target.id,
-        },
+        details=details,
     )
 
 
