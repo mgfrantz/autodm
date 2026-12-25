@@ -156,6 +156,9 @@ export interface Combatant {
   bonus_movement?: number;
   movement_used?: number;
   grappled_by?: string | null;
+  // Tactical battlemap grid coordinates (5-ft squares; null/undefined = off-grid).
+  x?: number | null;
+  y?: number | null;
 }
 
 export interface Attack {
@@ -165,6 +168,58 @@ export interface Attack {
   damage_dice_sides: number;
   damage_bonus: number;
   damage_type: string;
+  ranged?: boolean;
+}
+
+export type BattleMapTile = 'floor' | 'difficult' | 'cover' | 'obstacle';
+
+export interface BattleMapData {
+  width: number;
+  height: number;
+  theme: string;
+  label: string;
+  tiles: BattleMapTile[][];
+}
+
+export interface MoveCombatantResult {
+  result: {
+    combatant_id: string;
+    combatant_name: string;
+    from_pos: [number, number];
+    to_pos: [number, number];
+    cost_ft: number;
+    remaining_movement_ft: number;
+    path: [number, number][];
+    provoked_opportunity_from: string[];
+    description: string;
+  };
+  encounter: Encounter;
+  combat_active: boolean;
+  current_turn_id?: string | null;
+  round?: number;
+}
+
+export interface EnemyTurnResult {
+  actor: string;
+  moved: MoveCombatantResult['result'] | null;
+  attack: {
+    attacker: string;
+    target: string;
+    attack: string;
+    hit: boolean;
+    critical: boolean;
+    critical_miss: boolean;
+    damage: number;
+    target_remaining_hp: number;
+    description: string;
+  } | null;
+  description: string;
+  encounter: Encounter;
+  combat_active: boolean;
+  winner?: 'player' | 'enemy' | null;
+  current_turn?: string | null;
+  current_turn_id?: string | null;
+  round?: number;
 }
 
 export interface SceneEnvironment {
@@ -186,6 +241,8 @@ export interface Encounter {
   help_advantage_targets?: string[];
   /** Active scene environment driving combat situational modifiers, if any. */
   environment?: SceneEnvironment | null;
+  /** Optional 5-ft square tactical battlemap for grid combat. */
+  battlemap?: BattleMapData | null;
 }
 
 export interface CombatState {
