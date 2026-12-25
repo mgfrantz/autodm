@@ -3,14 +3,17 @@ import ThemeToggle from '../components/ThemeToggle'
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import StarterHeroGrid from '../components/character/StarterHeroGrid'
 import {
   createGame,
+  createStarterCharacter,
   generateWorld,
   launchStarterAdventure,
   listAdventures,
   listCharacters,
+  listStarterCharacters,
 } from '../stores/api'
-import type { AdventureSummary, Character } from '../types'
+import type { AdventureSummary, Character, StarterCharacter } from '../types'
 
 /**
  * World creation — pick a hero, then either open a ready-made adventure or
@@ -141,6 +144,9 @@ export default function WorldGeneration() {
   const [heroStatus, setHeroStatus] = useState<FetchStatus>('loading')
   const [heroReload, setHeroReload] = useState(0)
   const [heroId, setHeroId] = useState<number | null>(preselectedId)
+  const [starters, setStarters] = useState<StarterCharacter[]>([])
+  const [starterBusyId, setStarterBusyId] = useState<string | null>(null)
+  const [starterError, setStarterError] = useState<string | null>(null)
 
   // --- Adventure / world form --------------------------------------------
   const [mode, setMode] = useState<Mode>('generate')
@@ -188,6 +194,18 @@ export default function WorldGeneration() {
     }
   }, [adventureReload])
 
+  useEffect(() => {
+    let cancelled = false
+    listStarterCharacters()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) setStarters(list)
+      })
+      .catch(() => { /* starter roster is optional */ })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const selectedHero = useMemo(
     () => heroes.find((hero) => hero.id === heroId) ?? null,
     [heroes, heroId],
@@ -202,6 +220,23 @@ export default function WorldGeneration() {
   const chooseHero = (id: number) => {
     setHeroId(id)
     setError(null)
+  }
+
+  const handleRecruitStarter = async (starter: StarterCharacter) => {
+    if (busy || starterBusyId) return
+    setStarterBusyId(starter.id)
+    setStarterError(null)
+    setError(null)
+    try {
+      const created = await createStarterCharacter(starter.id)
+      setHeroes((prev) => [created, ...prev])
+      setHeroStatus('loaded')
+      setHeroId(created.id)
+    } catch {
+      setStarterError(`Couldn't recruit ${starter.name}. Please try again.`)
+    } finally {
+      setStarterBusyId(null)
+    }
   }
 
   const ensureHero = (): boolean => {
@@ -390,6 +425,30 @@ export default function WorldGeneration() {
               })}
             </div>
           </>
+        )}
+
+        {starters.length > 0 && (
+          <div className="mt-5 border-t border-outline-variant pt-4">
+            <h3 className="font-headline text-lg font-bold text-on-surface">
+              Or recruit a starter hero
+            </h3>
+            <p className="mb-3 text-xs text-on-surface-variant">
+              Pick a ready-made level 1 hero equipped with starting gear and spells.
+            </p>
+            {starterError && (
+              <p role="alert" className="mb-3 text-sm text-blood-400">
+                {starterError}
+              </p>
+            )}
+            <StarterHeroGrid
+              starters={starters}
+              busyId={starterBusyId}
+              disabled={busy}
+              compact
+              primaryLabel="Recruit & Select"
+              onQuickStart={handleRecruitStarter}
+            />
+          </div>
         )}
       </section>
 

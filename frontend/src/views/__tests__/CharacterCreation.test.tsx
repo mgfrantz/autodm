@@ -14,17 +14,20 @@ import { MemoryRouter } from 'react-router-dom'
 import CharacterCreation from '../CharacterCreation'
 import {
   createCharacter,
+  createStarterCharacter,
   generateCharacterFlavor,
   listBackgrounds,
   getBackground,
   setCharacterBackground,
   listAlignments,
+  listStarterCharacters,
 } from '../../stores/api'
 import type {
   AlignmentSummary,
   BackgroundDetail,
   Character,
   SetBackgroundResult,
+  StarterCharacter,
 } from '../../types'
 
 const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }))
@@ -36,12 +39,50 @@ vi.mock('react-router-dom', async (importOriginal) => {
 
 vi.mock('../../stores/api', () => ({
   createCharacter: vi.fn(),
+  createStarterCharacter: vi.fn(),
   generateCharacterFlavor: vi.fn(),
   listBackgrounds: vi.fn(),
   getBackground: vi.fn(),
   setCharacterBackground: vi.fn(),
   listAlignments: vi.fn(),
+  listStarterCharacters: vi.fn(),
 }))
+
+const STARTER_LYRA: StarterCharacter = {
+  id: 'lyra-starweaver',
+  name: 'Lyra Starweaver',
+  tagline: 'Keen-eyed elven scholar wielding elemental fire.',
+  blurb: 'A former archivist turned arcane controller.',
+  role: 'Arcane Controller',
+  portrait_id: 'mage',
+  tags: ['spellcaster', 'ranged'],
+  race: 'Elf',
+  char_class: 'Wizard',
+  level: 1,
+  background: 'Sage',
+  alignment: 'neutral_good',
+  strength: 8,
+  dexterity: 13,
+  constitution: 14,
+  intelligence: 15,
+  wisdom: 12,
+  charisma: 10,
+  skill_proficiencies: ['arcana', 'history', 'investigation', 'insight'],
+  skill_expertise: [],
+  tool_proficiencies: [],
+  languages: ['common', 'elvish', 'draconic'],
+  backstory: 'Cataloged star charts in the Silver Vault.',
+  personality_traits: ['Always taking notes.'],
+  ideal: 'Knowledge',
+  bond: 'Mentor codex',
+  flaw: 'Too curious',
+  max_hp: 8,
+  armor_class: 11,
+  speed: 30,
+  gold: 50,
+  starting_weapon: 'Quarterstaff',
+  spell_count: 9,
+}
 
 // --- Fixtures -----------------------------------------------------------
 
@@ -98,7 +139,9 @@ beforeEach(() => {
   ])
   vi.mocked(getBackground).mockResolvedValue(SOLDIER)
   vi.mocked(listAlignments).mockResolvedValue(ALIGNMENTS)
+  vi.mocked(listStarterCharacters).mockResolvedValue([])
   vi.mocked(createCharacter).mockResolvedValue(CREATED_CHARACTER)
+  vi.mocked(createStarterCharacter).mockResolvedValue({ id: 91, name: 'Lyra Starweaver' } as unknown as Character)
   vi.mocked(setCharacterBackground).mockResolvedValue(BACKGROUND_RESULT)
   vi.mocked(generateCharacterFlavor).mockResolvedValue({
     name: 'Seraphina',
@@ -304,5 +347,35 @@ describe('CharacterCreation wizard', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/failed to create character/i)
     expect(navigateMock).not.toHaveBeenCalled()
+  })
+
+  it('launches a starter hero directly to world selection', async () => {
+    vi.mocked(listStarterCharacters).mockResolvedValue([STARTER_LYRA])
+    await renderWizard()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play Lyra Starweaver' }))
+
+    await waitFor(() => expect(createStarterCharacter).toHaveBeenCalledWith('lyra-starweaver'))
+    expect(navigateMock).toHaveBeenCalledWith('/world/new', { state: { characterId: 91 } })
+  })
+
+  it('loads a starter hero into the wizard for customization', async () => {
+    vi.mocked(listStarterCharacters).mockResolvedValue([STARTER_LYRA])
+    await renderWizard()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Customize Lyra Starweaver' }))
+
+    expect(screen.getByRole('status')).toHaveTextContent(/Loaded Lyra Starweaver into the wizard/i)
+    expect(screen.getByLabelText(/character name/i)).toHaveValue('Lyra Starweaver')
+    expect(screen.getByRole('button', { name: 'Elf' })).toHaveAttribute('aria-pressed', 'true')
+
+    jumpTo(/^Calling/)
+    expect(screen.getByRole('button', { name: 'Wizard' })).toHaveAttribute('aria-pressed', 'true')
+
+    jumpTo(/^Abilities/)
+    expect((screen.getByLabelText('Intelligence') as HTMLInputElement).value).toBe('15')
+
+    jumpTo(/^Story/)
+    expect(screen.getByLabelText(/backstory/i)).toHaveValue('Cataloged star charts in the Silver Vault.')
   })
 })

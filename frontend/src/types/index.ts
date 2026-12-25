@@ -33,6 +33,43 @@ export interface World {
   tone: string;
 }
 
+// === Curated starter characters ===
+export interface StarterCharacter {
+  id: string;
+  name: string;
+  tagline: string;
+  blurb: string;
+  role: string;
+  portrait_id: string;
+  tags: string[];
+  race: string;
+  char_class: string;
+  level: number;
+  background: string;
+  alignment: string;
+  strength: number;
+  dexterity: number;
+  constitution: number;
+  intelligence: number;
+  wisdom: number;
+  charisma: number;
+  skill_proficiencies: string[];
+  skill_expertise: string[];
+  tool_proficiencies: string[];
+  languages: string[];
+  backstory: string;
+  personality_traits: string[];
+  ideal: string;
+  bond: string;
+  flaw: string;
+  max_hp: number;
+  armor_class: number;
+  speed: number;
+  gold: number;
+  starting_weapon: string;
+  spell_count: number;
+}
+
 // === Curated starter adventures ===
 export interface AdventureSummary {
   id: string;

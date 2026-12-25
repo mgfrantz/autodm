@@ -11,7 +11,18 @@ from app.models.database import get_db
 from app.models.models import Character
 from app.llm.dspy_config import ensure_dspy_configured
 from app.llm.dspy_modules import get_character_creation_module
-from app.engine.dice import ability_modifier
+from app.engine.dice import ability_modifier, proficiency_bonus
+from app.engine.backgrounds import get_background
+from app.engine.equipment import compute_equipment_combat_stats
+from app.engine.spells import get_starting_spellbook
+from app.engine.starter_characters import (
+    CLASS_HIT_DICE,
+    CLASS_STARTING_GOLD,
+    RACE_SPEED,
+    build_starter_inventory,
+    get_starter_character,
+    list_starter_characters,
+)
 from app.engine.multiclassing import (
     parse_classes,
     serialize_classes,
@@ -166,21 +177,48 @@ class CharacterFlavorResponse(BaseModel):
     flaw: str
 
 
-# Starting HP by class (simplified — 5e hit die + CON mod)
-CLASS_HIT_DICE = {
-    "barbarian": 12,
-    "fighter": 10,
-    "paladin": 10,
-    "ranger": 10,
-    "bard": 8,
-    "cleric": 8,
-    "druid": 8,
-    "monk": 8,
-    "rogue": 8,
-    "warlock": 8,
-    "sorcerer": 6,
-    "wizard": 6,
-}
+class StarterCharacterResponse(BaseModel):
+    """Full starter hero preset with derived combat/resource preview stats."""
+    id: str
+    name: str
+    tagline: str
+    blurb: str
+    role: str
+    portrait_id: str
+    tags: list[str]
+    race: str
+    char_class: str
+    level: int
+    background: str
+    alignment: str
+    strength: int
+    dexterity: int
+    constitution: int
+    intelligence: int
+    wisdom: int
+    charisma: int
+    skill_proficiencies: list[str]
+    skill_expertise: list[str]
+    tool_proficiencies: list[str]
+    languages: list[str]
+    backstory: str
+    personality_traits: list[str]
+    ideal: str
+    bond: str
+    flaw: str
+    max_hp: int
+    armor_class: int
+    speed: int
+    gold: int
+    starting_weapon: str
+    spell_count: int
+
+
+class CreateFromStarterRequest(BaseModel):
+    """Instantiate a database Character from a pre-bundled starter hero."""
+    starter_id: str
+    name: str | None = None
+
 
 # Starting AC by class (base armor assumption)
 CLASS_BASE_AC = {
@@ -196,30 +234,6 @@ CLASS_BASE_AC = {
     "warlock": 12,
     "sorcerer": 11,
     "wizard": 11,
-}
-
-# Starting gold by class (simplified — gives every new character a little
-# spending money so they can engage with the shop/economy system right away).
-CLASS_STARTING_GOLD = {
-    "barbarian": 40,
-    "fighter": 60,
-    "paladin": 60,
-    "ranger": 50,
-    "bard": 50,
-    "cleric": 50,
-    "druid": 40,
-    "monk": 15,
-    "rogue": 60,
-    "warlock": 50,
-    "sorcerer": 40,
-    "wizard": 40,
-}
-
-# Race speed
-RACE_SPEED = {
-    "human": 30, "elf": 30, "dwarf": 25, "halfling": 25,
-    "gnome": 25, "half-elf": 30, "half-orc": 30, "tiefling": 30,
-    "dragonborn": 30,
 }
 
 
@@ -350,6 +364,102 @@ def generate_character_flavor(req: CharacterFlavorRequest):
 def list_characters(db: Session = Depends(get_db)):
     """List all characters."""
     return db.query(Character).order_by(Character.created_at.desc()).all()
+
+
+@router.get("/starters", response_model=list[StarterCharacterResponse])
+def list_starters():
+    """List all curated, ready-to-play starter characters."""
+    return [StarterCharacterResponse(**s.to_dict()) for s in list_starter_characters()]
+
+
+@router.get("/starters/{starter_id}", response_model=StarterCharacterResponse)
+def get_starter(starter_id: str):
+    """Get full details for a single starter character preset."""
+    starter = get_starter_character(starter_id)
+    if starter is None:
+        raise HTTPException(status_code=404, detail="Starter character not found")
+    return StarterCharacterResponse(**starter.to_dict())
+
+
+@router.post("/starters/create", response_model=CharacterResponse)
+def create_from_starter(request: CreateFromStarterRequest, db: Session = Depends(get_db)):
+    """Create a database Character from a pre-bundled starter hero.
+
+    Populates starting inventory (with signature weapon and background gear),
+    equipped armor class, gold pouch, skills, expertise, tools, languages, and
+    starting spellbook so the hero is immediately ready to play.
+    """
+    starter = get_starter_character(request.starter_id)
+    if starter is None:
+        raise HTTPException(status_code=404, detail="Starter character not found")
+
+    cls_lower = starter.char_class.lower()
+    hit_die = CLASS_HIT_DICE.get(cls_lower, 8)
+    con_mod = ability_modifier(starter.constitution)
+    starting_hp = max(1, hit_die + con_mod)
+    speed = RACE_SPEED.get(starter.race.lower(), 30)
+
+    inv = build_starter_inventory(starter)
+    stats = compute_equipment_combat_stats(
+        inv,
+        strength=starter.strength,
+        dexterity=starter.dexterity,
+        constitution=starter.constitution,
+        wisdom=starter.wisdom,
+        proficiency=proficiency_bonus(starter.level),
+        char_class=cls_lower,
+        level=starter.level,
+    )
+
+    bg = get_background(starter.background)
+    bg_gold = bg.equipment_gold if bg is not None else 0
+    starting_gold = CLASS_STARTING_GOLD.get(cls_lower, 25) + bg_gold
+
+    spellbook = get_starting_spellbook(cls_lower, starter.level)
+
+    name_override = request.name.strip() if request.name else ""
+    final_name = name_override or starter.name
+
+    personality_data = {
+        "traits": list(starter.personality_traits),
+        "ideal": starter.ideal,
+        "bond": starter.bond,
+        "flaw": starter.flaw,
+    }
+
+    character = Character(
+        name=final_name,
+        race=starter.race,
+        char_class=starter.char_class,
+        level=starter.level,
+        classes=serialize_classes({cls_lower: starter.level}),
+        background=bg.name if bg is not None else starter.background,
+        alignment=starter.alignment,
+        strength=starter.strength,
+        dexterity=starter.dexterity,
+        constitution=starter.constitution,
+        intelligence=starter.intelligence,
+        wisdom=starter.wisdom,
+        charisma=starter.charisma,
+        max_hp=starting_hp,
+        current_hp=starting_hp,
+        armor_class=stats.armor_class,
+        speed=speed,
+        gold=starting_gold,
+        skill_proficiencies=json.dumps(list(starter.skill_proficiencies)),
+        skill_expertise=json.dumps(list(starter.skill_expertise)),
+        tool_proficiencies=json.dumps(list(starter.tool_proficiencies)),
+        languages=json.dumps(list(starter.languages)),
+        backstory=starter.backstory,
+        personality=json.dumps(personality_data),
+        inventory=json.dumps(inv.to_dict()),
+        spells=json.dumps(spellbook.to_dict()),
+    )
+
+    db.add(character)
+    db.commit()
+    db.refresh(character)
+    return character
 
 
 @router.get("/{character_id}", response_model=CharacterResponse)
