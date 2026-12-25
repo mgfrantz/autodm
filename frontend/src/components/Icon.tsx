@@ -56,6 +56,9 @@ export type IconName =
   | 'arrow-left'
   | 'arrow-right'
   | 'quill'
+  | 'grid'
+  | 'move'
+  | 'layers'
 
 const ICON_GLYPHS: Record<IconName, ReactNode> = {
   d20: (
@@ -310,6 +313,25 @@ const ICON_GLYPHS: Record<IconName, ReactNode> = {
       <path d="M20.5 3.5c-7 .5-11.5 3.5-13 8-.8 2.3-1 4.5-3 7 2.5-2 4.7-2.2 7-3 4.5-1.5 7.5-6 9-12Z" />
       <path d="M20.5 3.5 6 16.5" />
       <path d="M9 9.5c1.5.5 3 1 4.5 1" />
+    </>
+  ),
+  grid: (
+    <>
+      <rect x="3.5" y="3.5" width="17" height="17" rx="1.5" />
+      <path d="M3.5 9.2h17M3.5 14.8h17M9.2 3.5v17M14.8 3.5v17" />
+    </>
+  ),
+  move: (
+    <>
+      <path d="M12 3v18M3 12h18" />
+      <path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" />
+    </>
+  ),
+  layers: (
+    <>
+      <path d="m12 3.5 8.5 4.5L12 12.5 3.5 8 12 3.5Z" />
+      <path d="m3.5 12.5 8.5 4.5 8.5-4.5" />
+      <path d="m3.5 16.5 8.5 4.5 8.5-4.5" />
     </>
   ),
 }

@@ -3,28 +3,235 @@
 @tailwind utilities;
 
 @layer base {
+  /* ---------------------------------------------------------------------- *
+   * Slate Chronicle — Light Folio (default)
+   * Contrast fix: --sc-outline darkened to #546060 (~6.1:1 on #F8FAF9).
+   * Legacy scales (parchment/gold/blood/arcane/leaf) bridge all existing
+   * panels cleanly onto the light ledger palette.
+   * ---------------------------------------------------------------------- */
   :root {
+    color-scheme: light;
+
+    /* Semantic Slate Chronicle tokens (RGB triplets for Tailwind /alpha) */
+    --sc-surface: 248 250 249;                 /* #F8FAF9 */
+    --sc-surface-dim: 216 218 218;             /* #D8DADA */
+    --sc-surface-bright: 248 250 249;          /* #F8FAF9 */
+    --sc-surface-lowest: 255 255 255;          /* #FFFFFF */
+    --sc-surface-low: 242 244 244;             /* #F2F4F4 */
+    --sc-surface-container: 236 238 238;       /* #ECEEEE */
+    --sc-surface-high: 230 232 232;            /* #E6E8E8 */
+    --sc-surface-highest: 225 227 227;         /* #E1E3E3 */
+    --sc-surface-variant: 219 228 229;         /* #DBE4E5 */
+    --sc-on-surface: 25 28 28;                 /* #191C1C */
+    --sc-on-surface-variant: 63 72 73;         /* #3F4849 */
+
+    --sc-primary: 0 69 73;                     /* #004549 */
+    --sc-on-primary: 255 255 255;              /* #FFFFFF */
+    --sc-primary-container: 15 94 99;          /* #0F5E63 */
+    --sc-on-primary-container: 146 213 218;    /* #92D5DA */
+
+    --sc-secondary: 178 44 17;                 /* #B22C11 */
+    --sc-on-secondary: 255 255 255;            /* #FFFFFF */
+    --sc-secondary-container: 251 96 65;       /* #FB6041 */
+    --sc-on-secondary-container: 92 11 0;      /* #5C0B00 */
+
+    --sc-tertiary: 94 51 15;                   /* #5E330F */
+    --sc-on-tertiary: 255 255 255;             /* #FFFFFF */
+    --sc-tertiary-container: 122 73 36;        /* #7A4924 */
+    --sc-on-tertiary-container: 255 187 141;   /* #FFBB8D */
+
+    --sc-error: 186 26 26;                     /* #BA1A1A */
+    --sc-on-error: 255 255 255;                /* #FFFFFF */
+    --sc-error-container: 255 218 214;         /* #FFDAD6 */
+    --sc-on-error-container: 147 0 10;         /* #93000A */
+
+    --sc-outline: 84 96 96;                    /* #546060 (AA+ on #F8FAF9) */
+    --sc-outline-variant: 191 200 201;         /* #BFC8C9 */
+    --sc-inverse-surface: 23 27 27;            /* #171B1B */
+    --sc-inverse-on-surface: 239 241 241;      /* #EFF1F1 */
+    --sc-inverse-primary: 143 210 215;         /* #8FD2D7 */
+
+    --sc-accent: 217 72 43;                    /* #D9482B */
+    --sc-success: 30 125 78;                   /* #1E7D4E */
+    --sc-warning: 180 83 9;                    /* #B45309 */
+
+    /* Legacy token bridge (inverted smoothly for light ledger readability) */
+    --sc-parchment-50: 15 18 18;
+    --sc-parchment-100: 25 28 28;
+    --sc-parchment-200: 36 41 41;
+    --sc-parchment-300: 53 61 62;
+    --sc-parchment-400: 63 72 73;
+    --sc-parchment-500: 84 96 96;
+    --sc-parchment-600: 140 151 152;
+    --sc-parchment-700: 191 200 201;
+    --sc-parchment-800: 255 255 255;
+    --sc-parchment-900: 242 244 244;
+    --sc-parchment-950: 236 238 238;
+
+    --sc-gold-100: 0 54 58;
+    --sc-gold-200: 15 94 99;
+    --sc-gold-300: 0 69 73;
+    --sc-gold-400: 0 69 73;
+    --sc-gold-500: 15 94 99;
+    --sc-gold-600: 31 111 116;
+    --sc-gold-700: 162 200 203;
+    --sc-gold-800: 219 228 229;
+    --sc-gold-900: 232 241 242;
+
+    --sc-blood-100: 92 11 0;
+    --sc-blood-200: 124 23 7;
+    --sc-blood-300: 153 31 11;
+    --sc-blood-400: 178 44 17;
+    --sc-blood-500: 217 72 43;
+    --sc-blood-600: 178 44 17;
+    --sc-blood-700: 224 148 132;
+    --sc-blood-800: 247 214 207;
+    --sc-blood-900: 253 236 232;
+    --sc-blood-950: 254 244 242;
+
+    --sc-arcane-100: 23 44 74;
+    --sc-arcane-200: 30 58 95;
+    --sc-arcane-300: 37 74 115;
+    --sc-arcane-400: 45 93 142;
+    --sc-arcane-500: 66 116 168;
+    --sc-arcane-600: 112 152 194;
+    --sc-arcane-700: 165 194 222;
+    --sc-arcane-800: 220 232 244;
+    --sc-arcane-900: 235 242 249;
+    --sc-arcane-950: 244 248 252;
+
+    --sc-leaf-100: 15 70 42;
+    --sc-leaf-200: 19 86 52;
+    --sc-leaf-300: 24 107 65;
+    --sc-leaf-400: 30 125 78;
+    --sc-leaf-500: 40 148 94;
+    --sc-leaf-600: 30 125 78;
+    --sc-leaf-700: 138 197 167;
+    --sc-leaf-800: 213 236 224;
+    --sc-leaf-900: 232 245 238;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Slate Chronicle — Dark Obsidian (toggleable via .dark on <html>)
+   * Contrast fix: dark semantic accent/success/warning brightened for AA+.
+   * ---------------------------------------------------------------------- */
+  :root.dark {
     color-scheme: dark;
+
+    --sc-surface: 17 20 20;                    /* #111414 */
+    --sc-surface-dim: 17 20 20;                /* #111414 */
+    --sc-surface-bright: 54 58 58;             /* #363A3A */
+    --sc-surface-lowest: 11 15 15;             /* #0B0F0F */
+    --sc-surface-low: 25 28 28;                /* #191C1C */
+    --sc-surface-container: 29 32 32;          /* #1D2020 */
+    --sc-surface-high: 39 43 43;               /* #272B2B */
+    --sc-surface-highest: 50 53 54;            /* #323536 */
+    --sc-surface-variant: 45 55 56;            /* #2D3738 */
+    --sc-on-surface: 225 227 227;              /* #E1E3E3 */
+    --sc-on-surface-variant: 191 200 201;      /* #BFC8C9 */
+
+    --sc-primary: 143 210 215;                 /* #8FD2D7 */
+    --sc-on-primary: 0 54 58;                  /* #00363A */
+    --sc-primary-container: 15 94 99;          /* #0F5E63 */
+    --sc-on-primary-container: 146 213 218;    /* #92D5DA */
+
+    --sc-secondary: 255 180 164;               /* #FFB4A4 */
+    --sc-on-secondary: 100 13 0;               /* #640D00 */
+    --sc-secondary-container: 153 26 1;        /* #991A01 */
+    --sc-on-secondary-container: 255 170 151;  /* #FFAA97 */
+
+    --sc-tertiary: 251 184 138;                /* #FBB88A */
+    --sc-on-tertiary: 78 38 3;                 /* #4E2603 */
+    --sc-tertiary-container: 122 73 36;        /* #7A4924 */
+    --sc-on-tertiary-container: 255 187 141;   /* #FFBB8D */
+
+    --sc-error: 255 180 171;                   /* #FFB4AB */
+    --sc-on-error: 105 0 5;                    /* #690005 */
+    --sc-error-container: 147 0 10;            /* #93000A */
+    --sc-on-error-container: 255 218 214;      /* #FFDAD6 */
+
+    --sc-outline: 137 147 147;                 /* #899393 */
+    --sc-outline-variant: 63 72 73;            /* #3F4849 */
+    --sc-inverse-surface: 225 227 227;         /* #E1E3E3 */
+    --sc-inverse-on-surface: 46 49 49;         /* #2E3131 */
+    --sc-inverse-primary: 31 104 109;          /* #1F686D */
+
+    --sc-accent: 255 138 112;                  /* #FF8A70 (AA+ on #111414) */
+    --sc-success: 86 212 151;                  /* #56D497 (AA+ on #111414) */
+    --sc-warning: 246 183 86;                  /* #F6B756 (AA+ on #111414) */
+
+    /* Legacy token bridge (dark obsidian values) */
+    --sc-parchment-50: 255 255 255;
+    --sc-parchment-100: 241 244 244;
+    --sc-parchment-200: 225 227 227;
+    --sc-parchment-300: 191 200 201;
+    --sc-parchment-400: 162 172 173;
+    --sc-parchment-500: 137 147 147;
+    --sc-parchment-600: 78 88 89;
+    --sc-parchment-700: 54 62 63;
+    --sc-parchment-800: 25 28 28;
+    --sc-parchment-900: 17 20 20;
+    --sc-parchment-950: 11 15 15;
+
+    --sc-gold-100: 214 245 247;
+    --sc-gold-200: 179 230 234;
+    --sc-gold-300: 146 213 218;
+    --sc-gold-400: 143 210 215;
+    --sc-gold-500: 88 182 189;
+    --sc-gold-600: 44 139 146;
+    --sc-gold-700: 25 99 104;
+    --sc-gold-800: 15 72 76;
+    --sc-gold-900: 10 47 50;
+
+    --sc-blood-100: 255 224 218;
+    --sc-blood-200: 255 196 184;
+    --sc-blood-300: 255 170 151;
+    --sc-blood-400: 255 138 112;
+    --sc-blood-500: 235 90 61;
+    --sc-blood-600: 196 58 32;
+    --sc-blood-700: 153 26 1;
+    --sc-blood-800: 100 13 0;
+    --sc-blood-900: 66 15 6;
+    --sc-blood-950: 40 9 4;
+
+    --sc-arcane-100: 224 231 255;
+    --sc-arcane-200: 199 210 254;
+    --sc-arcane-300: 165 180 252;
+    --sc-arcane-400: 146 175 248;
+    --sc-arcane-500: 117 136 229;
+    --sc-arcane-600: 81 95 187;
+    --sc-arcane-700: 54 69 131;
+    --sc-arcane-800: 35 46 84;
+    --sc-arcane-900: 23 31 56;
+    --sc-arcane-950: 16 22 41;
+
+    --sc-leaf-100: 209 250 229;
+    --sc-leaf-200: 167 243 208;
+    --sc-leaf-300: 110 231 183;
+    --sc-leaf-400: 86 212 151;
+    --sc-leaf-500: 48 187 133;
+    --sc-leaf-600: 30 125 78;
+    --sc-leaf-700: 21 101 73;
+    --sc-leaf-800: 17 70 55;
+    --sc-leaf-900: 14 49 38;
   }
 
   html {
     scroll-behavior: smooth;
-    /* Firefox scrollbar theming (WebKit is handled below) */
-    scrollbar-color: theme('colors.parchment.600') theme('colors.parchment.900');
+    scrollbar-color: rgb(var(--sc-outline-variant)) rgb(var(--sc-surface-low));
   }
 
   body {
-    @apply min-h-screen bg-background font-body text-foreground antialiased;
+    @apply min-h-screen bg-surface font-body text-on-surface antialiased;
     text-rendering: optimizeLegibility;
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Balanced wrapping keeps campaign-book headings from leaving orphans. */
   h1,
   h2,
   h3,
   h4 {
-    @apply text-balance font-semibold tracking-tight;
+    @apply text-balance tracking-tight;
   }
 
   summary {
@@ -32,103 +239,140 @@
   }
 
   ::selection {
-    background-color: theme('colors.primary.DEFAULT / 30%');
-    color: theme('colors.parchment.50');
+    background-color: rgb(var(--sc-primary) / 22%);
+    color: rgb(var(--sc-on-surface));
   }
 
-  /* Visible keyboard focus everywhere, including bare links and controls
-     that do not opt into a ring utility. */
   :where(a, button, summary, [role='button'], [tabindex]):focus-visible {
-    outline: 2px solid theme('colors.gold.400');
+    outline: 2px solid rgb(var(--sc-primary));
     outline-offset: 2px;
   }
 
   input[type='checkbox'],
   input[type='radio'],
   progress {
-    accent-color: theme('colors.primary.DEFAULT');
+    accent-color: rgb(var(--sc-primary));
   }
 
-  /* Themed scrollbar */
   ::-webkit-scrollbar {
     width: 10px;
     height: 10px;
   }
   ::-webkit-scrollbar-track {
-    @apply bg-parchment-900;
+    background-color: rgb(var(--sc-surface-low));
   }
   ::-webkit-scrollbar-thumb {
-    @apply rounded-full border-2 border-parchment-900 bg-parchment-600;
+    border-radius: 9999px;
+    border: 2px solid rgb(var(--sc-surface-low));
+    background-color: rgb(var(--sc-outline-variant));
   }
   ::-webkit-scrollbar-thumb:hover {
-    @apply bg-parchment-500;
+    background-color: rgb(var(--sc-outline));
   }
   ::-webkit-scrollbar-corner {
-    @apply bg-parchment-900;
+    background-color: rgb(var(--sc-surface-low));
   }
 
-  /* Range slider styling (character creation) */
   input[type='range'] {
-    @apply h-2 cursor-pointer appearance-none rounded-full bg-parchment-700;
+    @apply h-2 cursor-pointer appearance-none rounded-full bg-surface-container-highest;
   }
   input[type='range']:focus-visible {
-    outline: 2px solid theme('colors.gold.400');
+    outline: 2px solid rgb(var(--sc-primary));
     outline-offset: 4px;
   }
   input[type='range']::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    @apply h-5 w-5 rounded-full border-2 border-parchment-200 bg-primary transition-colors;
+    @apply h-5 w-5 rounded-full border-2 border-surface-lowest bg-primary transition-colors;
   }
   input[type='range']::-webkit-slider-thumb:hover {
-    @apply bg-gold-300;
+    @apply bg-primary-container;
   }
   input[type='range']::-moz-range-thumb {
-    @apply h-5 w-5 rounded-full border-2 border-parchment-200 bg-primary;
+    @apply h-5 w-5 rounded-full border-2 border-surface-lowest bg-primary;
   }
 }
 
 @layer components {
   .btn-primary, .btn-secondary {
-    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-9 items-center justify-center gap-2 rounded border px-4 py-2 text-sm font-bold transition-colors duration-state-change ease-state-change disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {
-    @apply border-transparent bg-primary text-primary-foreground font-semibold enabled:hover:bg-gold-200;
+    @apply border-transparent bg-primary text-on-primary enabled:hover:bg-primary-container;
   }
   a.btn-primary:hover {
-    @apply bg-gold-200;
+    @apply bg-primary-container;
   }
   .btn-secondary {
-    @apply border-border bg-muted text-foreground hover:bg-parchment-700;
+    @apply border-outline-variant bg-surface-lowest text-on-surface hover:bg-surface-low;
   }
   .panel {
-    @apply rounded-xl border border-border bg-card p-4 text-foreground sm:p-6;
+    @apply rounded border border-outline-variant bg-surface-lowest p-4 text-on-surface sm:p-5;
   }
   .panel-hover {
-    @apply transition-colors hover:border-parchment-600 hover:bg-muted;
+    @apply transition-colors duration-state-change ease-state-change hover:border-primary hover:bg-surface-low;
   }
   .input-field {
-    @apply min-w-0 rounded-lg border border-parchment-600 bg-background px-3 py-2 text-base text-foreground transition-colors placeholder:text-parchment-500 focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-60;
+    @apply min-w-0 rounded border border-outline-variant bg-surface px-3 py-2 text-sm text-on-surface transition-colors placeholder:text-on-surface-variant focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-60;
   }
   .title-fantasy {
-    @apply text-lg font-semibold leading-tight tracking-tight text-foreground sm:text-xl;
+    @apply font-headline text-xl font-bold leading-tight tracking-tight text-on-surface sm:text-2xl;
+  }
+
+  /* Dark-slate readout frame for inline game event cards (keeps all 13 damage
+     types, 8 spell schools, and 5 rarity colors high-contrast in both themes). */
+  .dice-inset {
+    background-color: #171B1B;
+    color: #E1E3E3;
+    border-color: #3F4849;
+    --sc-parchment-50: 255 255 255;
+    --sc-parchment-100: 241 244 244;
+    --sc-parchment-200: 225 227 227;
+    --sc-parchment-300: 191 200 201;
+    --sc-parchment-400: 162 172 173;
+    --sc-parchment-500: 137 147 147;
+    --sc-parchment-600: 78 88 89;
+    --sc-parchment-700: 54 62 63;
+    --sc-parchment-800: 25 28 28;
+    --sc-parchment-900: 17 20 20;
+    --sc-parchment-950: 11 15 15;
+    --sc-gold-300: 146 213 218;
+    --sc-gold-400: 143 210 215;
+    --sc-blood-200: 255 196 184;
+    --sc-blood-300: 255 170 151;
+    --sc-blood-400: 255 138 112;
+    --sc-blood-600: 196 58 32;
+    --sc-blood-700: 153 26 1;
+    --sc-blood-900: 66 15 6;
+    --sc-arcane-200: 199 210 254;
+    --sc-arcane-300: 165 180 252;
+    --sc-arcane-400: 146 175 248;
+    --sc-arcane-700: 54 69 131;
+    --sc-arcane-900: 23 31 56;
+    --sc-leaf-300: 110 231 183;
+    --sc-leaf-400: 86 212 151;
+  }
+
+  /* 5-ft square battlemap hairline overlay */
+  .battlemap-grid {
+    background-image:
+      linear-gradient(to right, rgb(var(--sc-on-surface) / 0.14) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(var(--sc-on-surface) / 0.14) 1px, transparent 1px);
   }
 }
 
 @layer utilities {
-  /* Subtle entrance for routed views */
   .view-enter {
     @apply animate-fade-in;
   }
-  /* Shimmering skeleton placeholder */
   .skeleton {
-    @apply rounded-md bg-parchment-800/60;
+    @apply rounded bg-surface-container-high;
     background-image: linear-gradient(
       90deg,
-      rgba(255, 255, 255, 0) 0,
-      rgba(255, 255, 255, 0.06) 20%,
-      rgba(255, 255, 255, 0.12) 60%,
-      rgba(255, 255, 255, 0)
+      rgba(128, 128, 128, 0) 0,
+      rgba(128, 128, 128, 0.10) 25%,
+      rgba(128, 128, 128, 0.18) 55%,
+      rgba(128, 128, 128, 0)
     );
     background-size: 200% 100%;
     animation: shimmer 1.6s infinite linear;
@@ -167,6 +411,6 @@
   .skeleton {
     animation: none !important;
     background-image: none;
-    @apply bg-parchment-800/60;
+    @apply bg-surface-container-high;
   }
 }
