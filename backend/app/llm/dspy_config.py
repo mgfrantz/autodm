@@ -44,6 +44,15 @@ def get_dspy_lm() -> dspy.LM:
         elif config.base_url:
             kwargs["api_key"] = config.api_key or "local"
 
+        if config.reasoning_effort:
+            if config.base_url:
+                # Self-hosted OpenAI-compatible endpoints (vLLM, SGLang, Ollama)
+                # may use custom model names that litellm rejects for top-level
+                # reasoning_effort; pass it via extra_body instead.
+                kwargs["extra_body"] = {"reasoning_effort": config.reasoning_effort}
+            else:
+                kwargs["reasoning_effort"] = config.reasoning_effort
+
         _lm = dspy.LM(model_str, **kwargs)
     return _lm
 
