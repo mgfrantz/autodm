@@ -47,7 +47,11 @@ GAME_STATE = {"location": "Neverwinter", "in_combat": True,
               "combat": {"combatants": [
                   {"id": "goblin_1", "name": "Goblin", "side": "enemy",
                    "current_hp": 7, "max_hp": 7, "armor_class": 15,
-                   "conditions": ["prone"]}]}}
+                   "conditions": ["prone"], "x": 8, "y": 4}],
+                  "battlemap": {"width": 4, "height": 2, "theme": "dungeon",
+                                "label": "Neverwinter",
+                                "tiles": [["floor", "cover", "floor", "floor"],
+                                          ["floor", "difficult", "obstacle", "floor"]]}}}
 
 _JSON_FIELDS = ("feats", "subclass", "inventory", "spells", "skill_proficiencies",
                 "skill_expertise", "tool_proficiencies", "languages")

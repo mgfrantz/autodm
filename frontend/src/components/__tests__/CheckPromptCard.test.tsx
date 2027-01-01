@@ -100,4 +100,38 @@ describe('CheckPromptCard', () => {
     )
     expect(screen.queryByText(/DC/)).toBeNull()
   })
+
+  it('uses "an" for vowel-starting skills and supports onResolved + Send result to DM', async () => {
+    const mockedResolveCheck = vi.mocked(resolveCheck)
+    const resolved = {
+      type: 'dice_roll' as const,
+      label: 'Investigation Check',
+      data: { rolls: [16], modifier: 4, total: 20, dc: 12, success: true },
+      timestamp: '',
+    }
+    mockedResolveCheck.mockResolvedValueOnce(resolved)
+    const onResolved = vi.fn()
+    const onContinueWithResult = vi.fn()
+
+    render(
+      <CheckPromptCard
+        event={checkPromptEvent({ skill: 'Investigation', dc: 12 })}
+        gameId={1}
+        onResolved={onResolved}
+        onContinueWithResult={onContinueWithResult}
+      />,
+    )
+
+    expect(screen.getByText(/Roll an Investigation check/)).toBeTruthy()
+    fireEvent.click(screen.getByText('Roll'))
+
+    await waitFor(() => expect(onResolved).toHaveBeenCalledWith(resolved))
+
+    const sendBtn = screen.getByRole('button', { name: /Send result to DM/i })
+    fireEvent.click(sendBtn)
+    expect(onContinueWithResult).toHaveBeenCalledWith(
+      'I rolled 20 on my Investigation check (DC 12 — Success).',
+    )
+    expect(sendBtn).toBeDisabled()
+  })
 })

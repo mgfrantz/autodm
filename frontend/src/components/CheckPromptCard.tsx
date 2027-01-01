@@ -18,16 +18,39 @@ interface CheckPromptCardProps {
   event: GameEvent
   gameId: number
   onDismiss?: () => void
+  /** Called after resolveCheck succeeds so the parent can record the roll. */
+  onResolved?: (result: GameEvent) => void
+  /** When provided, displays a 1-tap button to forward the roll outcome to the DM. */
+  onContinueWithResult?: (message: string) => void
 }
 
-export default function CheckPromptCard({ event, gameId, onDismiss }: CheckPromptCardProps) {
+function formatCheckContinuation(skill: string, result: GameEvent): string {
+  const total = result.data.total ?? 0
+  const dc = result.data.dc
+  const success = result.data.success
+  if (dc !== null && dc !== undefined) {
+    const outcome = success === true ? 'Success' : success === false ? 'Failure' : 'Rolled'
+    return `I rolled ${total} on my ${skill} check (DC ${dc} — ${outcome}).`
+  }
+  return `I rolled ${total} on my ${skill} check.`
+}
+
+export default function CheckPromptCard({
+  event,
+  gameId,
+  onDismiss,
+  onResolved,
+  onContinueWithResult,
+}: CheckPromptCardProps) {
   const [resultEvent, setResultEvent] = useState<GameEvent | null>(null)
   const [rolling, setRolling] = useState(false)
+  const [sent, setSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const skill = event.data.skill ?? 'Unknown'
   const dc = event.data.dc
   const reason = event.data.reason
+  const article = /^[aeiou]/i.test(skill.trim()) ? 'an' : 'a'
 
   const handleRoll = async () => {
     setRolling(true)
@@ -35,6 +58,7 @@ export default function CheckPromptCard({ event, gameId, onDismiss }: CheckPromp
     try {
       const result = await resolveCheck(gameId, skill, dc ?? undefined)
       setResultEvent(result)
+      onResolved?.(result)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Roll failed')
     } finally {
@@ -42,9 +66,26 @@ export default function CheckPromptCard({ event, gameId, onDismiss }: CheckPromp
     }
   }
 
-  // Once we have a result, render a DiceRollCard instead
+  // Once we have a result, render a DiceRollCard with optional 1-tap DM follow-up
   if (resultEvent) {
-    return <DiceRollCard event={resultEvent} onDismiss={onDismiss} />
+    return (
+      <div className="space-y-2">
+        <DiceRollCard event={resultEvent} onDismiss={onDismiss} />
+        {onContinueWithResult && (
+          <button
+            type="button"
+            disabled={sent}
+            onClick={() => {
+              setSent(true)
+              onContinueWithResult(formatCheckContinuation(skill, resultEvent))
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-arcane-700/60 hover:bg-arcane-600/60 text-parchment-100 text-xs font-semibold border border-arcane-500/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {sent ? 'Result sent to DM' : 'Send result to DM →'}
+          </button>
+        )}
+      </div>
+    )
   }
 
   const summary = summarizeEvent(event)
@@ -74,7 +115,7 @@ export default function CheckPromptCard({ event, gameId, onDismiss }: CheckPromp
       </div>
 
       <div className="text-sm text-parchment-200 mb-2">
-        <span className="font-semibold">Roll a {skill} check</span>
+        <span className="font-semibold">Roll {article} {skill} check</span>
         {dc !== null && dc !== undefined && (
           <span className="text-parchment-400"> (DC {dc})</span>
         )}

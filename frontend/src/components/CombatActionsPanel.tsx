@@ -36,9 +36,30 @@ export default function CombatActionsPanel({
       .catch(() => setError('Could not load combat actions.'))
   }, [gameId])
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
   const livingEnemies = enemies.filter((e) => e.current_hp > 0)
+  const spent = player.spent_actions ?? []
+  const costSpent = (action: CombatActionInfo): boolean => {
+    const c = action.cost.toLowerCase()
+    if (c === 'one action' || c === 'one attack') return spent.includes('action')
+    if (c === 'bonus action') return spent.includes('bonus')
+    if (c === 'reaction') return spent.includes('reaction')
+    return false
+  }
+  const offHandBlocked = (key: CombatActionKey): boolean =>
+    key === 'off-hand-attack' && !spent.includes('attack')
   const selectedAction = actions.find((a) => a.key === selected)
   const needsTarget = !!selectedAction?.requires_target
+  const selectedBlocked = selectedAction
+    ? costSpent(selectedAction) || offHandBlocked(selectedAction.key)
+    : false
 
   const handlePerform = async () => {
     if (!selected) return
@@ -71,7 +92,7 @@ export default function CombatActionsPanel({
   }
 
   const canPerform =
-    !!selected && (!needsTarget || !!targetId) && !busy
+    !!selected && !selectedBlocked && (!needsTarget || !!targetId) && !busy
 
   return (
     <div
@@ -79,12 +100,20 @@ export default function CombatActionsPanel({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Combat Actions"
         className="panel max-w-2xl w-full max-h-[85vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-fantasy text-2xl text-parchment-200">🎯 Combat Actions</h2>
-          <button className="text-parchment-400 hover:text-parchment-200 text-xl" onClick={onClose}>
+          <button
+            type="button"
+            aria-label="Close"
+            className="text-parchment-400 hover:text-parchment-200 text-xl"
+            onClick={onClose}
+          >
             ✕
           </button>
         </div>
@@ -98,10 +127,15 @@ export default function CombatActionsPanel({
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-4">
           {actions.map((action) => {
             const active = selected === action.key
+            const spentFlag = costSpent(action)
+            const blockedFlag = offHandBlocked(action.key)
+            const unavailable = spentFlag || blockedFlag
             return (
               <button
                 key={action.key}
-                className={`text-left p-2 rounded-lg border transition-all ${
+                type="button"
+                disabled={unavailable}
+                className={`text-left p-2 rounded-lg border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? 'bg-arcane-700/60 border-arcane-400 text-parchment-100'
                     : 'bg-parchment-900/30 border-parchment-700 text-parchment-300 hover:border-arcane-500'
@@ -111,11 +145,17 @@ export default function CombatActionsPanel({
                   setFeedback(null)
                   setError(null)
                 }}
-                title={action.description}
+                title={
+                  spentFlag
+                    ? `Already spent ${action.cost} this turn`
+                    : blockedFlag
+                    ? 'Take the Attack action first to unlock Off-Hand Attack'
+                    : action.description
+                }
               >
                 <div className="text-sm font-semibold">{action.name}</div>
                 <div className="text-[10px] uppercase tracking-wide text-parchment-500">
-                  {action.cost}
+                  {action.cost}{spentFlag ? ' · spent' : blockedFlag ? ' · needs attack' : ''}
                 </div>
               </button>
             )

@@ -45,6 +45,10 @@ interface GameEventRendererProps {
   collapsed?: boolean
   /** Called when the user clicks a collapsed event to expand it (or vice-versa). */
   onToggleCollapse?: () => void
+  /** Forwarded to CheckPromptCard when a player check finishes resolving. */
+  onCheckResolved?: (result: GameEvent) => void
+  /** Forwarded to CheckPromptCard for 1-tap follow-up submission to the DM. */
+  onContinueWithCheck?: (message: string) => void
 }
 
 export default function GameEventRenderer({
@@ -54,35 +58,60 @@ export default function GameEventRenderer({
   animate = false,
   collapsed = false,
   onToggleCollapse,
+  onCheckResolved,
+  onContinueWithCheck,
 }: GameEventRendererProps) {
-  // Collapsed view — compact, accent-coloured one-line summary.
+  // Collapsed view — compact, accent-coloured one-line summary inside a dark
+  // readout inset so all damage/school/rarity hues stay high-contrast in both themes.
   if (collapsed) {
-    return <CollapsedEventLine event={event} onDismiss={onDismiss} onToggleCollapse={onToggleCollapse} />
+    return (
+      <div className="dice-inset rounded border p-0.5 mt-2">
+        <CollapsedEventLine event={event} onDismiss={onDismiss} onToggleCollapse={onToggleCollapse} />
+      </div>
+    )
   }
 
+  let card: JSX.Element | null = null
   switch (event.type) {
     case 'dice_roll':
-      return <DiceRollCard event={event} onDismiss={onDismiss} animate={animate} />
+      card = <DiceRollCard event={event} onDismiss={onDismiss} animate={animate} />
+      break
     case 'check_prompt':
-      return <CheckPromptCard event={event} gameId={gameId} onDismiss={onDismiss} />
+      card = (
+        <CheckPromptCard
+          event={event}
+          gameId={gameId}
+          onDismiss={onDismiss}
+          onResolved={onCheckResolved}
+          onContinueWithResult={onContinueWithCheck}
+        />
+      )
+      break
     case 'attack':
-      return <AttackCard event={event} onDismiss={onDismiss} animate={animate} />
+      card = <AttackCard event={event} onDismiss={onDismiss} animate={animate} />
+      break
     case 'damage':
-      return <DamageCard event={event} onDismiss={onDismiss} />
+      card = <DamageCard event={event} onDismiss={onDismiss} />
+      break
     case 'initiative':
-      return <InitiativeCard event={event} onDismiss={onDismiss} />
+      card = <InitiativeCard event={event} onDismiss={onDismiss} />
+      break
     case 'spell_cast':
-      return <SpellCastCard event={event} onDismiss={onDismiss} />
+      card = <SpellCastCard event={event} onDismiss={onDismiss} />
+      break
     case 'loot':
-      return <LootCard event={event} onDismiss={onDismiss} />
+      card = <LootCard event={event} onDismiss={onDismiss} />
+      break
     case 'condition_applied':
-      return <ConditionCard event={event} onDismiss={onDismiss} />
+      card = <ConditionCard event={event} onDismiss={onDismiss} />
+      break
     case 'concentration':
-      return <ConcentrationCard event={event} onDismiss={onDismiss} />
+      card = <ConcentrationCard event={event} onDismiss={onDismiss} />
+      break
     default:
-      // Unknown event type — forward-compatible, render nothing
       return null
   }
+  return <div className="dice-inset rounded border px-2 pb-2 pt-0.5 mt-2">{card}</div>
 }
 
 /* ------------------------------------------------------------------ *

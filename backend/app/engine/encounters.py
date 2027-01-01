@@ -1195,3 +1195,219 @@ def list_enemy_templates() -> list[str]:
 def get_enemies_by_cr(cr: float) -> list[EnemyTemplate]:
     """Get all enemies of a specific CR."""
     return [e for e in COMMON_ENEMIES.values() if e.cr == cr]
+
+
+# ---------------------------------------------------------------------------
+# Scene-driven encounter bootstrapping (when the DM emits roll_initiative
+# outside an active encounter). Kept separate from COMMON_ENEMIES so the
+# template registry size/contents stay untouched.
+# ---------------------------------------------------------------------------
+
+def _parse_damage_dice(spec: str) -> tuple[int, int]:
+    """Parse a dice string like '1d6' or '2d4' into (count, sides)."""
+    raw = (spec or "1d6").strip().lower()
+    if "d" in raw:
+        left, _, right = raw.partition("d")
+        right_digits = ""
+        for ch in right:
+            if ch.isdigit():
+                right_digits += ch
+            else:
+                break
+        try:
+            count = int(left) if left else 1
+            sides = int(right_digits) if right_digits else 6
+            return max(1, count), max(2, sides)
+        except ValueError:
+            pass
+    return 1, 6
+
+
+def _enemy_spec_dict(
+    name: str,
+    *,
+    cr: float,
+    hp: int,
+    armor_class: int,
+    attack_name: str,
+    attack_bonus: int,
+    damage_dice: str,
+    damage_bonus: int = 0,
+    damage_type: str = "slashing",
+    speed: int = 30,
+    initiative_bonus: int = 0,
+    damage_modifiers: list[dict] | None = None,
+) -> dict:
+    dice_count, dice_sides = _parse_damage_dice(damage_dice)
+    return {
+        "name": name,
+        "max_hp": hp,
+        "current_hp": hp,
+        "armor_class": armor_class,
+        "initiative_bonus": initiative_bonus,
+        "speed": speed,
+        "cr": cr,
+        "damage_modifiers": list(damage_modifiers or []),
+        "attacks": [
+            {
+                "name": attack_name,
+                "attack_bonus": attack_bonus,
+                "damage_dice_count": dice_count,
+                "damage_dice_sides": dice_sides,
+                "damage_bonus": damage_bonus,
+                "damage_type": damage_type,
+            }
+        ],
+    }
+
+
+def _template_to_spec(template: EnemyTemplate, *, damage_type: str = "slashing") -> dict:
+    return _enemy_spec_dict(
+        template.name,
+        cr=template.cr,
+        hp=template.hp,
+        armor_class=template.armor_class,
+        attack_name=f"{template.name} Attack",
+        attack_bonus=template.attack_bonus,
+        damage_dice=template.damage_dice,
+        damage_bonus=0,
+        damage_type=damage_type,
+        damage_modifiers=template.damage_modifiers,
+    )
+
+
+_EXTRA_SCENE_ENEMIES: dict[str, dict] = {
+    "Cultist": _enemy_spec_dict(
+        "Cultist",
+        cr=0.125,
+        hp=9,
+        armor_class=12,
+        attack_name="Scimitar",
+        attack_bonus=3,
+        damage_dice="1d6",
+        damage_bonus=1,
+        damage_type="slashing",
+        initiative_bonus=1,
+    ),
+    "Wolf": _enemy_spec_dict(
+        "Wolf",
+        cr=0.25,
+        hp=11,
+        armor_class=13,
+        attack_name="Bite",
+        attack_bonus=4,
+        damage_dice="2d4",
+        damage_bonus=2,
+        damage_type="piercing",
+        speed=40,
+        initiative_bonus=2,
+    ),
+}
+
+# Ordered longest/most specific first so "hooded figure" matches before generic terms.
+_SCENE_ENEMY_KEYWORDS: tuple[tuple[str, str], ...] = (
+    ("hooded figure", "Cultist"),
+    ("hooded cultist", "Cultist"),
+    ("skeleton warrior", "Skeleton Warrior"),
+    ("goblin boss", "Goblin Boss"),
+    ("dire wolf", "Dire Wolf"),
+    ("giant spider", "Giant Spider"),
+    ("giant rat", "Giant Rat"),
+    ("cultist", "Cultist"),
+    ("acolyte", "Cultist"),
+    ("robed figure", "Cultist"),
+    ("hobgoblin", "Hobgoblin"),
+    ("bugbear", "Bugbear"),
+    ("goblin", "Goblin"),
+    ("skeleton", "Skeleton"),
+    ("zombie", "Zombie"),
+    ("bandit", "Bandit"),
+    ("kobold", "Kobold"),
+    ("spider", "Giant Spider"),
+    ("wolf", "Wolf"),
+    ("wolves", "Wolf"),
+    ("gnoll", "Gnoll"),
+    ("ghoul", "Ghoul"),
+    ("orc", "Orc"),
+    ("rat", "Rat"),
+    ("guard", "Guard"),
+)
+
+
+def _max_cr_for_level(party_level: int) -> float:
+    level = max(1, int(party_level or 1))
+    if level == 1:
+        return 0.5
+    if level == 2:
+        return 1.0
+    if level <= 4:
+        return 2.0
+    return float(level)
+
+
+def _lookup_scene_enemy(name: str) -> dict | None:
+    if name in _EXTRA_SCENE_ENEMIES:
+        return dict(_EXTRA_SCENE_ENEMIES[name])
+    tmpl = COMMON_ENEMIES.get(name)
+    if tmpl is not None:
+        return _template_to_spec(tmpl)
+    return None
+
+
+def _detect_enemy_count(text_lower: str, enemy_cr: float, party_level: int) -> int:
+    import re
+
+    if re.search(r"\b(three|3|several|pack|trio|group)\b", text_lower):
+        return 2 if party_level <= 1 else 3
+    if re.search(r"\b(two|2|pair|couple|both)\b", text_lower):
+        return 2
+    if re.search(r"\b(a single|one|lone|1)\b", text_lower):
+        return 1
+    return 2 if enemy_cr <= 0.25 else 1
+
+
+def _fallback_enemy_for_level(party_level: int) -> dict:
+    level = max(1, int(party_level or 1))
+    if level == 1:
+        return _lookup_scene_enemy("Goblin") or dict(_EXTRA_SCENE_ENEMIES["Cultist"])
+    if level == 2:
+        return _lookup_scene_enemy("Hobgoblin") or _lookup_scene_enemy("Bandit") or dict(_EXTRA_SCENE_ENEMIES["Cultist"])
+    max_cr = _max_cr_for_level(level)
+    candidates = [e for e in COMMON_ENEMIES.values() if 0.5 <= e.cr <= max_cr]
+    if candidates:
+        best = max(candidates, key=lambda e: e.cr)
+        return _template_to_spec(best)
+    return _lookup_scene_enemy("Bandit") or dict(_EXTRA_SCENE_ENEMIES["Cultist"])
+
+
+def pick_scene_enemies(context_text: str, party_level: int = 1) -> list[dict]:
+    """Select balanced enemy stat blocks inferred from the current scene text."""
+    text_lower = (context_text or "").lower()
+    level = max(1, int(party_level or 1))
+    max_cr = _max_cr_for_level(level)
+
+    matched_spec: dict | None = None
+    for keyword, enemy_name in _SCENE_ENEMY_KEYWORDS:
+        if keyword in text_lower:
+            candidate = _lookup_scene_enemy(enemy_name)
+            if candidate is not None and candidate["cr"] <= max_cr:
+                matched_spec = candidate
+                break
+            if candidate is not None and candidate["cr"] > max_cr:
+                matched_spec = _lookup_scene_enemy("Bandit") if level == 1 else _fallback_enemy_for_level(level)
+                break
+
+    if matched_spec is None:
+        matched_spec = _fallback_enemy_for_level(level)
+
+    count = _detect_enemy_count(text_lower, matched_spec["cr"], level)
+    base_name = matched_spec["name"]
+
+    result: list[dict] = []
+    for idx in range(1, count + 1):
+        spec = dict(matched_spec)
+        spec["attacks"] = [dict(a) for a in matched_spec["attacks"]]
+        spec["damage_modifiers"] = list(matched_spec["damage_modifiers"])
+        spec["name"] = f"{base_name} {idx}" if count > 1 else base_name
+        result.append(spec)
+    return result

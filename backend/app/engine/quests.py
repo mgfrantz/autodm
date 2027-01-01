@@ -133,9 +133,11 @@ def merge_quest_log_into_game_state(
 ) -> dict[str, Any]:
     """Merge QuestLog data into the game_state dict.
 
-    This ensures backward compatibility while adding new fields.
+    Keeps the legacy ``active_quests`` title list synchronized with the
+    structured ``quest_log`` so HUD badges and summary readers never drift.
     """
     game_state["quest_log"] = quest_log.to_dict()
+    game_state["active_quests"] = [q.title for q in quest_log.get_quests_by_status("active")]
     return game_state
 
 

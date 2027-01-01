@@ -5,12 +5,14 @@ import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import WorldGeneration from '../WorldGeneration'
 import {
   createGame,
+  createStarterCharacter,
   generateWorld,
   launchStarterAdventure,
   listAdventures,
   listCharacters,
+  listStarterCharacters,
 } from '../../stores/api'
-import type { AdventureSummary, Character } from '../../types'
+import type { AdventureSummary, Character, StarterCharacter } from '../../types'
 
 /* ------------------------------------------------------------------ *
  * WorldGeneration — pick a hero, then open a ready-made adventure or
@@ -23,10 +25,51 @@ import type { AdventureSummary, Character } from '../../types'
 vi.mock('../../stores/api', () => ({
   listCharacters: vi.fn(),
   listAdventures: vi.fn(),
+  listStarterCharacters: vi.fn(),
+  createStarterCharacter: vi.fn(),
   generateWorld: vi.fn(),
   createGame: vi.fn(),
   launchStarterAdventure: vi.fn(),
 }))
+
+function makeStarter(overrides: Partial<StarterCharacter> = {}): StarterCharacter {
+  return {
+    id: 'torin-ironshield',
+    name: 'Torin Ironshield',
+    tagline: 'Stalwart dwarf shield-bearer.',
+    blurb: 'Hardened in mountain garrisons.',
+    role: 'Frontline Tank',
+    portrait_id: 'knight',
+    tags: ['melee', 'tank'],
+    race: 'Dwarf',
+    char_class: 'Fighter',
+    level: 1,
+    background: 'Soldier',
+    alignment: 'lawful_good',
+    strength: 15,
+    dexterity: 12,
+    constitution: 14,
+    intelligence: 8,
+    wisdom: 13,
+    charisma: 10,
+    skill_proficiencies: ['athletics', 'intimidation'],
+    skill_expertise: [],
+    tool_proficiencies: ['land_vehicle', 'dice_set'],
+    languages: ['common', 'dwarvish'],
+    backstory: 'Held the causeway.',
+    personality_traits: ['Stalwart'],
+    ideal: 'Duty',
+    bond: 'Iron insignia',
+    flaw: 'Slow to trust stealth',
+    max_hp: 12,
+    armor_class: 18,
+    speed: 25,
+    gold: 70,
+    starting_weapon: 'Longsword',
+    spell_count: 0,
+    ...overrides,
+  }
+}
 
 function makeCharacter(overrides: Partial<Character> = {}): Character {
   return {
@@ -92,6 +135,10 @@ describe('WorldGeneration', () => {
     vi.clearAllMocks()
     vi.mocked(listCharacters).mockResolvedValue([])
     vi.mocked(listAdventures).mockResolvedValue([])
+    vi.mocked(listStarterCharacters).mockResolvedValue([])
+    vi.mocked(createStarterCharacter).mockResolvedValue(
+      makeCharacter({ id: 55, name: 'Torin Ironshield', race: 'Dwarf', char_class: 'Fighter', level: 1, max_hp: 12, current_hp: 12, armor_class: 18 }),
+    )
     vi.mocked(generateWorld).mockResolvedValue({
       id: 3,
       name: 'Ashen Reach',
@@ -298,5 +345,40 @@ describe('WorldGeneration', () => {
     expect(
       await screen.findByText(/No ready-made adventures are available/i),
     ).toBeInTheDocument()
+  })
+
+  it('recruits and selects a starter hero directly inside Choose Your Hero', async () => {
+    vi.mocked(listStarterCharacters).mockResolvedValue([makeStarter()])
+
+    renderWorld()
+
+    expect(await screen.findByText(/You have no heroes yet/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Forge World & Begin Adventure/i })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recruit & Select Torin Ironshield' }))
+
+    expect(vi.mocked(createStarterCharacter)).toHaveBeenCalledWith('torin-ironshield')
+    expect(await screen.findByText('Selected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Forge World & Begin Adventure/i })).toBeEnabled()
+  })
+
+  it('collapses starter recruiter when a hero is preselected and filters duplicates', async () => {
+    vi.mocked(listCharacters).mockResolvedValue([
+      makeCharacter({ id: 1, name: 'Torin Ironshield', race: 'Dwarf', char_class: 'Fighter', level: 1 }),
+    ])
+    vi.mocked(listStarterCharacters).mockResolvedValue([
+      makeStarter(),
+      makeStarter({ id: 'lyra-starweaver', name: 'Lyra Starweaver', race: 'Elf', char_class: 'Wizard' }),
+    ])
+
+    renderWorld(1)
+
+    const toggle = await screen.findByRole('button', { name: /\+ Recruit a starter hero/i })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Recruit & Select Lyra Starweaver' })).not.toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Recruit & Select Lyra Starweaver' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Recruit & Select Torin Ironshield' })).not.toBeInTheDocument()
   })
 })

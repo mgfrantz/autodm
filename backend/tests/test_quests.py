@@ -263,3 +263,19 @@ class TestExtractionMerge:
         assert extracted_log.quests[0].title == "Quest 1"
         assert extracted_log.quests[1].title == "Quest 2"
         assert extracted_log.next_id == original_log.next_id
+
+    def test_merge_syncs_active_quests_list(self):
+        """merge_quest_log_into_game_state keeps active_quests synced on add/complete/fail."""
+        log = QuestLog()
+        q1 = log.add_quest(title="End the Curse", description="Break it")
+        q2 = log.add_quest(title="Save the Dog", description="Free it")
+        state = merge_quest_log_into_game_state({"location": "Oakhollow"}, log)
+        assert state["active_quests"] == ["End the Curse", "Save the Dog"]
+
+        log.update_quest_status(q1.id, "completed")
+        state = merge_quest_log_into_game_state(state, log)
+        assert state["active_quests"] == ["Save the Dog"]
+
+        log.update_quest_status(q2.id, "failed")
+        state = merge_quest_log_into_game_state(state, log)
+        assert state["active_quests"] == []

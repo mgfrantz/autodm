@@ -1,4 +1,5 @@
 import { InlineIcon } from '../components/Icon'
+import ThemeToggle from '../components/ThemeToggle'
 /**
  * Character creation wizard (AutoDM UI phase 4).
  *
@@ -16,11 +17,13 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   createCharacter,
+  createStarterCharacter,
   generateCharacterFlavor,
   listBackgrounds,
   getBackground,
   setCharacterBackground,
   listAlignments,
+  listStarterCharacters,
 } from '../stores/api'
 import {
   recommendStats,
@@ -35,8 +38,9 @@ import IdentityStep from '../components/character/IdentityStep'
 import CallingStep from '../components/character/CallingStep'
 import AbilitiesStep from '../components/character/AbilitiesStep'
 import StoryStep from '../components/character/StoryStep'
+import StarterHeroGrid from '../components/character/StarterHeroGrid'
 import { MAX_TRAITS, quickBuildName, type CharacterForm, type FormUpdate, type WizardErrors } from '../components/character/wizardData'
-import type { BackgroundSummary, BackgroundDetail, AlignmentSummary } from '../types'
+import type { BackgroundSummary, BackgroundDetail, AlignmentSummary, StarterCharacter } from '../types'
 
 // Fallback if the backgrounds API is unreachable.
 const FALLBACK_BACKGROUNDS = ['Acolyte', 'Criminal', 'Folk Hero', 'Noble', 'Sage', 'Soldier', 'Urchin', 'Outlander', 'Charlatan', 'Entertainer']
@@ -112,6 +116,23 @@ export default function CharacterCreation() {
   const [genError, setGenError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+
+  // Pre-bundled starter heroes (optional quick-start or template for the wizard)
+  const [starters, setStarters] = useState<StarterCharacter[]>([])
+  const [startersOpen, setStartersOpen] = useState(true)
+  const [starterBusyId, setStarterBusyId] = useState<string | null>(null)
+  const [starterError, setStarterError] = useState<string | null>(null)
+  const [starterNote, setStarterNote] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    listStarterCharacters()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) setStarters(list)
+      })
+      .catch(() => { /* starters are optional; keep wizard usable */ })
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -293,6 +314,49 @@ export default function CharacterCreation() {
     }
   }
 
+  const handleQuickStartStarter = async (starter: StarterCharacter) => {
+    if (starterBusyId || loading) return
+    setStarterBusyId(starter.id)
+    setStarterError(null)
+    try {
+      const character = await createStarterCharacter(starter.id)
+      navigate('/world/new', { state: { characterId: character.id } })
+    } catch {
+      setStarterError(`Could not prepare ${starter.name}. Is the backend running?`)
+      setStarterBusyId(null)
+    }
+  }
+
+  const handleCustomizeStarter = (starter: StarterCharacter) => {
+    setForm({
+      name: starter.name,
+      race: starter.race,
+      char_class: starter.char_class,
+      background: starter.background,
+      alignment: starter.alignment,
+      strength: starter.strength,
+      dexterity: starter.dexterity,
+      constitution: starter.constitution,
+      intelligence: starter.intelligence,
+      wisdom: starter.wisdom,
+      charisma: starter.charisma,
+      backstory: starter.backstory,
+      personality_traits: starter.personality_traits.length
+        ? [...starter.personality_traits]
+        : [''],
+      ideal: starter.ideal,
+      bond: starter.bond,
+      flaw: starter.flaw,
+    })
+    setPortrait(starter.portrait_id)
+    setErrors({})
+    setQuickBuildNote(null)
+    setStarterError(null)
+    setStarterNote(`Loaded ${starter.name} into the wizard — tweak anything below or create them right away.`)
+    setStep(0)
+    headingRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  }
+
   const handleSubmit = async () => {
     setLoading(true)
     setSubmitError(null)
@@ -320,12 +384,79 @@ export default function CharacterCreation() {
 
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-8 view-enter">
-      <header className="mb-4 sm:mb-6 animate-slide-up">
-        <h1 className="font-fantasy text-3xl sm:text-4xl text-parchment-200">Create Your Hero</h1>
-        <p className="text-parchment-400 text-sm mt-1">
+      <header className="mb-5 sm:mb-6 border-b border-outline-variant pb-4 animate-slide-up">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="text-xs font-bold text-on-surface-variant hover:text-primary transition-colors"
+          >
+            ← Back to Campaigns
+          </button>
+          <ThemeToggle />
+        </div>
+        <h1 className="font-headline text-3xl sm:text-4xl font-bold text-on-surface">Create Your Hero</h1>
+        <p className="text-on-surface-variant text-sm mt-1">
           A four-chapter prologue before your first adventure.
         </p>
       </header>
+
+      {starters.length > 0 && (
+        <section
+          aria-labelledby="starter-heroes-heading"
+          className="panel mb-6 p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-primary">
+                Quick Start
+              </p>
+              <h2
+                id="starter-heroes-heading"
+                className="font-headline text-2xl font-bold text-on-surface"
+              >
+                Ready-Made Heroes
+              </h2>
+              <p className="mt-0.5 text-xs text-on-surface-variant">
+                Jump straight in with a fully equipped level 1 hero, or load one into the wizard below.
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-expanded={startersOpen}
+              onClick={() => setStartersOpen((open) => !open)}
+              className="btn-secondary px-3 py-1 text-xs"
+            >
+              {startersOpen ? 'Hide' : 'Show'}
+            </button>
+          </div>
+
+          {starterError && (
+            <p role="alert" className="mt-3 text-sm text-blood-400">
+              {starterError}
+            </p>
+          )}
+
+          {startersOpen && (
+            <div className="mt-4">
+              <StarterHeroGrid
+                starters={starters}
+                busyId={starterBusyId}
+                disabled={loading}
+                primaryLabel="Play"
+                onQuickStart={handleQuickStartStarter}
+                onCustomize={handleCustomizeStarter}
+              />
+            </div>
+          )}
+        </section>
+      )}
+
+      {starterNote && (
+        <p role="status" className="mb-4 rounded border border-primary/40 bg-surface-container-low px-3.5 py-2 text-xs text-on-surface">
+          {starterNote}
+        </p>
+      )}
 
       <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_17rem] lg:gap-6 lg:items-start">
         <div className="order-2 lg:order-1 min-w-0">

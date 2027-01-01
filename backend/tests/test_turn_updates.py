@@ -159,3 +159,14 @@ class TestApplyTurnUpdates:
                 game_module._apply_turn_updates("Narration.", game_state))
         assert updated is game_state
         assert suggestions == []
+
+    def test_turn_completion_result_includes_active_quests(self):
+        from app.engine.turn_completion import _result
+        state = {
+            "_turn": {"id": "t1", "suggestions": ["Explore"]},
+            "quest_log": {"quests": [], "next_id": 2},
+            "active_quests": ["End the Curse"],
+            "world_state": {},
+        }
+        res = _result(state, 1)
+        assert res["updates"]["active_quests"] == ["End the Curse"]

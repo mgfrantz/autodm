@@ -26,61 +26,59 @@ export default function WizardSummary({ form, portrait, alignments, spent, overB
   const profile = CLASS_PROFILES[form.char_class]
 
   return (
-    <aside aria-label="Character summary" className="panel p-3 sm:p-4 animate-slide-up">
+    <aside aria-label="Character summary" className="panel p-3.5 sm:p-4 animate-slide-up">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="font-fantasy text-xs sm:text-sm tracking-wide text-gold-400 uppercase">Campaign Record</h2>
+        <h2 className="font-title text-xs font-bold tracking-wider text-primary uppercase">Campaign Record</h2>
         <span
-          className={`text-xs tabular-nums ${overBudget ? 'text-blood-400 font-semibold' : 'text-parchment-500'}`}
+          className={`font-mono text-xs font-semibold tabular-nums ${overBudget ? 'text-secondary' : 'text-on-surface-variant'}`}
           aria-label={`Ability points ${spent} of ${STAT_BUDGET}`}
         >
           {spent}/{STAT_BUDGET}
-          {overBudget && <span aria-hidden="true"> ⚠</span>}
+          {overBudget && <span aria-hidden="true"> !</span>}
         </span>
       </div>
-      <div aria-hidden="true" className="mt-1 mb-2 h-px bg-gradient-to-r from-gold-500/50 via-gold-500/20 to-transparent" />
+      <div aria-hidden="true" className="mt-1.5 mb-3 h-px bg-outline-variant" />
 
       <div className="flex items-center gap-3">
         {portrait ? (
-          <PortraitGlyph
-            id={portrait}
-            className="hidden sm:block h-14 w-14 shrink-0 rounded-lg bg-parchment-900 border border-parchment-700"
-          />
+          <div className="hidden sm:flex h-14 w-14 shrink-0 items-center justify-center rounded border border-outline-variant bg-[#171B1B] p-1">
+            <PortraitGlyph id={portrait} className="h-12 w-12" />
+          </div>
         ) : (
           <span
             aria-hidden="true"
-            className="hidden sm:flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-parchment-700 bg-parchment-900 font-fantasy text-2xl text-parchment-400"
+            className="hidden sm:flex h-14 w-14 shrink-0 items-center justify-center rounded border border-outline-variant bg-surface-low font-headline text-2xl text-primary"
           >
             ✦
           </span>
         )}
         <div className="min-w-0">
-          <p className="font-fantasy text-parchment-200 truncate">
-            {form.name.trim() || <span className="italic text-parchment-500">Unnamed hero</span>}
+          <p className="font-headline text-xl font-bold text-on-surface truncate">
+            {form.name.trim() || <span className="italic text-on-surface-variant font-normal">Unnamed hero</span>}
           </p>
-          <p className="text-xs text-parchment-400 truncate">
+          <p className="text-xs text-on-surface-variant truncate">
             {form.race} {form.char_class}
-            {profile && <span className="text-parchment-400"> · {profile.primary}</span>}
+            {profile && <span> · {profile.primary}</span>}
           </p>
         </div>
       </div>
 
-      <dl className="hidden lg:block mt-3 space-y-1 text-xs">
-        <div className="flex gap-1">
-          <dt className="text-parchment-500 shrink-0">Background:</dt>
-          <dd className="text-parchment-300 truncate">{form.background}</dd>
+      <dl className="hidden lg:block mt-3 space-y-1 text-xs border-t border-outline-variant/60 pt-2.5">
+        <div className="flex gap-1.5">
+          <dt className="text-on-surface-variant shrink-0">Background:</dt>
+          <dd className="text-on-surface font-semibold truncate">{form.background}</dd>
         </div>
-        <div className="flex gap-1">
-          <dt className="text-parchment-500 shrink-0">Alignment:</dt>
-          <dd className="text-parchment-300 truncate">{alignment ? alignment.name : form.alignment}</dd>
+        <div className="flex gap-1.5">
+          <dt className="text-on-surface-variant shrink-0">Alignment:</dt>
+          <dd className="text-on-surface font-semibold truncate">{alignment ? alignment.name : form.alignment}</dd>
         </div>
       </dl>
 
-      {/* Cryptic shorthand for the eye; full labels for screen readers. */}
-      <p aria-hidden="true" className="hidden lg:block mt-3 border-t border-parchment-700/60 pt-3 text-[11px] leading-relaxed text-parchment-500">
+      <p aria-hidden="true" className="hidden lg:block mt-3 border-t border-outline-variant/60 pt-2.5 font-mono text-[11px] leading-relaxed text-on-surface-variant tabular-nums">
         {portrait
-          ? <>Portrait: <span className="text-parchment-400">{portraitLabel(portrait)}</span> (decorative)</>
-          : <>Str {formatModifier(abilityModifier(form.strength))} · Dex {formatModifier(abilityModifier(form.dexterity))} · Con {formatModifier(abilityModifier(form.constitution))}
-            {' '}· Int {formatModifier(abilityModifier(form.intelligence))} · Wis {formatModifier(abilityModifier(form.wisdom))} · Cha {formatModifier(abilityModifier(form.charisma))}</>}
+          ? <>Portrait: <span className="text-on-surface">{portraitLabel(portrait)}</span> (decorative)</>
+          : <>STR {formatModifier(abilityModifier(form.strength))} · DEX {formatModifier(abilityModifier(form.dexterity))} · CON {formatModifier(abilityModifier(form.constitution))}
+            {' '}· INT {formatModifier(abilityModifier(form.intelligence))} · WIS {formatModifier(abilityModifier(form.wisdom))} · CHA {formatModifier(abilityModifier(form.charisma))}</>}
       </p>
       <p className="sr-only">
         {portrait && `Portrait: ${portraitLabel(portrait)}, decorative. `}

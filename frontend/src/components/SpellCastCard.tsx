@@ -46,7 +46,10 @@ export default function SpellCastCard({ event, onDismiss }: SpellCastCardProps) 
     () => hpBarData(d.target_remaining_hp, d.target_max_hp),
     [d.target_remaining_hp, d.target_max_hp],
   )
-  const hasHpBar = d.target_remaining_hp !== undefined && d.target_max_hp !== undefined
+  const hasHpBar =
+    typeof d.target_remaining_hp === 'number'
+    && typeof d.target_max_hp === 'number'
+    && d.target_max_hp > 0
 
   // Failed cast → muted card.
   if (!success) {

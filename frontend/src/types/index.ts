@@ -33,6 +33,43 @@ export interface World {
   tone: string;
 }
 
+// === Curated starter characters ===
+export interface StarterCharacter {
+  id: string;
+  name: string;
+  tagline: string;
+  blurb: string;
+  role: string;
+  portrait_id: string;
+  tags: string[];
+  race: string;
+  char_class: string;
+  level: number;
+  background: string;
+  alignment: string;
+  strength: number;
+  dexterity: number;
+  constitution: number;
+  intelligence: number;
+  wisdom: number;
+  charisma: number;
+  skill_proficiencies: string[];
+  skill_expertise: string[];
+  tool_proficiencies: string[];
+  languages: string[];
+  backstory: string;
+  personality_traits: string[];
+  ideal: string;
+  bond: string;
+  flaw: string;
+  max_hp: number;
+  armor_class: number;
+  speed: number;
+  gold: number;
+  starting_weapon: string;
+  spell_count: number;
+}
+
 // === Curated starter adventures ===
 export interface AdventureSummary {
   id: string;
@@ -151,11 +188,15 @@ export interface Combatant {
   dexterity?: number;
   athletics_bonus?: number | null;
   acrobatics_bonus?: number | null;
+  spent_actions?: string[];
   dodging?: boolean;
   disengaging?: boolean;
   bonus_movement?: number;
   movement_used?: number;
   grappled_by?: string | null;
+  // Tactical battlemap grid coordinates (5-ft squares; null/undefined = off-grid).
+  x?: number | null;
+  y?: number | null;
 }
 
 export interface Attack {
@@ -165,6 +206,58 @@ export interface Attack {
   damage_dice_sides: number;
   damage_bonus: number;
   damage_type: string;
+  ranged?: boolean;
+}
+
+export type BattleMapTile = 'floor' | 'difficult' | 'cover' | 'obstacle';
+
+export interface BattleMapData {
+  width: number;
+  height: number;
+  theme: string;
+  label: string;
+  tiles: BattleMapTile[][];
+}
+
+export interface MoveCombatantResult {
+  result: {
+    combatant_id: string;
+    combatant_name: string;
+    from_pos: [number, number];
+    to_pos: [number, number];
+    cost_ft: number;
+    remaining_movement_ft: number;
+    path: [number, number][];
+    provoked_opportunity_from: string[];
+    description: string;
+  };
+  encounter: Encounter;
+  combat_active: boolean;
+  current_turn_id?: string | null;
+  round?: number;
+}
+
+export interface EnemyTurnResult {
+  actor: string;
+  moved: MoveCombatantResult['result'] | null;
+  attack: {
+    attacker: string;
+    target: string;
+    attack: string;
+    hit: boolean;
+    critical: boolean;
+    critical_miss: boolean;
+    damage: number;
+    target_remaining_hp: number;
+    description: string;
+  } | null;
+  description: string;
+  encounter: Encounter;
+  combat_active: boolean;
+  winner?: 'player' | 'enemy' | null;
+  current_turn?: string | null;
+  current_turn_id?: string | null;
+  round?: number;
 }
 
 export interface SceneEnvironment {
@@ -186,6 +279,8 @@ export interface Encounter {
   help_advantage_targets?: string[];
   /** Active scene environment driving combat situational modifiers, if any. */
   environment?: SceneEnvironment | null;
+  /** Optional 5-ft square tactical battlemap for grid combat. */
+  battlemap?: BattleMapData | null;
 }
 
 export interface CombatState {
@@ -447,6 +542,27 @@ export interface CastSpellResult {
   made_save: boolean | null;
   rolled_attack: number | null;
   damage_type: string;
+}
+
+export interface CombatCastSpellPayload {
+  spell_id: string;
+  slot_level?: number;
+  target_id?: string;
+}
+
+export interface CombatCastSpellResult extends CastSpellResult {
+  target_id: string | null;
+  target_name: string | null;
+  target_remaining_hp: number | null;
+  target_max_hp: number | null;
+  story_entry: string;
+}
+
+export interface CombatCastSpellResponse {
+  result: CombatCastSpellResult;
+  encounter: Encounter;
+  combat_active: boolean;
+  winner: 'player' | 'enemy' | null;
 }
 
 export interface SpellRegistryResponse {

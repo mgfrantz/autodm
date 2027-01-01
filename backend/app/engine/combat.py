@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
+from app.engine import battlemap as battlemap_mod
 from app.engine import conditions as conditions_mod
 from app.engine import damage_types as damage_types_mod
 from app.engine import environment as environment_mod
@@ -140,6 +141,10 @@ class Combatant:
     legendary_actions: list[dict] = field(default_factory=list)
     legendary_budget_max: int = 0
     legendary_budget_used: int = 0
+    # --- Tactical Battlemap grid coordinates (5-ft squares; None = off-grid) ---
+    x: Optional[int] = None
+    y: Optional[int] = None
+
     def __post_init__(self) -> None:
         # Default current HP to max when not explicitly set.
         # Default current HP to max when not explicitly set.
@@ -303,6 +308,8 @@ class Combatant:
             "legendary_actions": [dict(a) for a in self.legendary_actions],
             "legendary_budget_max": self.legendary_budget_max,
             "legendary_budget_used": self.legendary_budget_used,
+            "x": self.x,
+            "y": self.y,
             "attacks": [
                 {
                     "name": a.name,
@@ -357,6 +364,8 @@ class Combatant:
             legendary_actions=list(data.get("legendary_actions", [])),
             legendary_budget_max=data.get("legendary_budget_max", 0),
             legendary_budget_used=data.get("legendary_budget_used", 0),
+            x=data.get("x"),
+            y=data.get("y"),
             attacks=attacks,
             current_hp=data.get("current_hp", data["max_hp"]),
         )
@@ -386,6 +395,8 @@ class Encounter:
         # double-firing within a round. Empty by default (backward compatible).
         self.lair_actions: list[dict] = []
         self.lair_last_fired_round: Optional[int] = None
+        # Optional 5-ft square tactical battlemap (None for legacy off-grid encounters).
+        self.battlemap: Optional[battlemap_mod.BattleMap] = None
 
     def trigger_lair_action(self) -> Optional["LairActionResult"]:
         """Fire the lair action due this round (Monster Manual p. 11).
@@ -602,6 +613,8 @@ class Encounter:
         con_score: int = 10,
         proficiency_bonus: int = 2,
         con_proficient: bool = False,
+        enforce_range: bool = False,
+        apply_cover: bool = False,
     ) -> AttackResult:
         """Resolve an attack: roll to hit against AC, then roll damage.
 
@@ -626,6 +639,27 @@ class Encounter:
         have both, it rolls a single d20.
         """
         ranged = bool(getattr(attack, "ranged", False))
+
+        # --- Tactical battlemap range & half-cover checks ---
+        effective_ac = target.armor_class
+        cover_note = ""
+        if (
+            self.battlemap is not None
+            and attacker.x is not None
+            and attacker.y is not None
+            and target.x is not None
+            and target.y is not None
+        ):
+            if enforce_range:
+                dist = battlemap_mod.distance_feet(attacker.x, attacker.y, target.x, target.y)
+                max_range = battlemap_mod.attack_range_ft(attack)
+                if dist > max_range:
+                    raise ValueError(
+                        f"{target.name} is {dist} ft away ({attack.name} range: {max_range} ft)."
+                    )
+            if apply_cover and ranged and battlemap_mod.has_half_cover(self.battlemap, target.x, target.y):
+                effective_ac += 2
+                cover_note = " (half cover +2 AC)"
 
         # --- Stealth: hidden attacker gains advantage ---
         # Attacker reveals when making an attack
@@ -722,7 +756,7 @@ class Encounter:
 
         critical = used_die == 20
         critical_miss = used_die == 1
-        hit = (not critical_miss) and (critical or attack_total >= target.armor_class)
+        hit = (not critical_miss) and (critical or attack_total >= effective_ac)
 
         if not hit:
             # Attacker reveals themselves even on a miss
@@ -733,8 +767,8 @@ class Encounter:
 
             description = (
                 f"{attacker.name} attacks {target.name} with {attack.name} "
-                f"but misses (rolled {attack_total} vs AC {target.armor_class})."
-                f"{env_note}"
+                f"but misses (rolled {attack_total} vs AC {effective_ac})."
+                f"{cover_note}{env_note}"
             )
             return AttackResult(
                 attack_total=attack_total,
@@ -803,8 +837,8 @@ class Encounter:
         description = (
             f"{crit_label}{attacker.name} hits {target.name} with {attack.name} "
             f"for {damage} {attack.damage_type} damage "
-            f"(rolled {attack_total} vs AC {target.armor_class}). "
-            f"{target.name} has {remaining} HP remaining.{env_note}"
+            f"(rolled {attack_total} vs AC {effective_ac}). "
+            f"{target.name} has {remaining} HP remaining.{cover_note}{env_note}"
         )
 
         # Add concentration info to description
@@ -838,6 +872,7 @@ class Encounter:
             "lair_actions": [dict(a) for a in self.lair_actions],
             "lair_last_fired_round": self.lair_last_fired_round,
             "environment": self.environment.to_dict() if self.environment else None,
+            "battlemap": self.battlemap.to_dict() if self.battlemap else None,
         }
 
     @classmethod
@@ -858,4 +893,7 @@ class Encounter:
         env_data = data.get("environment")
         if env_data:
             encounter.environment = environment_mod.Environment.from_dict(env_data)
+        bm_data = data.get("battlemap")
+        if isinstance(bm_data, dict):
+            encounter.battlemap = battlemap_mod.BattleMap.from_dict(bm_data)
         return encounter

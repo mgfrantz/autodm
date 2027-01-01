@@ -39,7 +39,7 @@ export default function CombatTracker({
   const getHpColor = (combatant: Combatant) => {
     const pct = getHpPercentage(combatant)
     if (pct > 50) return 'bg-leaf-600'
-    if (pct > 25) return 'bg-amber-600'
+    if (pct > 25) return 'bg-warning'
     return 'bg-blood-600'
   }
 
@@ -55,7 +55,7 @@ export default function CombatTracker({
   const getConditionStyle = (cond: string) => {
     const c = cond.toLowerCase()
     if (INCAPACITATING.has(c)) return 'bg-blood-800 text-blood-100'
-    if (HARMFUL.has(c)) return 'bg-amber-800/80 text-amber-100'
+    if (HARMFUL.has(c)) return 'bg-warning/15 text-warning border border-warning/30'
     if (BENEFICIAL.has(c)) return 'bg-arcane-800/80 text-arcane-100'
     return 'bg-parchment-700 text-parchment-300'
   }
@@ -63,10 +63,10 @@ export default function CombatTracker({
   if (!player) return null
 
   return (
-    <div className="panel animate-slide-in-right">
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="font-fantasy text-lg text-parchment-200">⚔️ Combat Tracker</h2>
-        <div className="text-parchment-400 text-sm">Round {roundNumber}</div>
+    <div className="panel animate-slide-in-right p-4">
+      <div className="flex items-center justify-between border-b border-outline-variant pb-2 mb-3">
+        <h2 className="font-title text-sm font-bold text-on-surface">Combat Tracker</h2>
+        <div className="font-mono text-xs font-medium text-on-surface-variant tabular-nums">Round {roundNumber}</div>
       </div>
 
       {/* Current Turn Indicator */}

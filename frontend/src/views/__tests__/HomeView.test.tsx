@@ -3,8 +3,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import HomeView from '../HomeView'
-import { listCharacters, listGames, listWorlds } from '../../stores/api'
-import type { Character } from '../../types'
+import { createStarterCharacter, listCharacters, listGames, listStarterCharacters, listWorlds } from '../../stores/api'
+import type { Character, StarterCharacter } from '../../types'
 
 /* ------------------------------------------------------------------ *
  * HomeView — the campaign book cover.
@@ -21,7 +21,48 @@ vi.mock('../../stores/api', () => ({
   listCharacters: vi.fn(),
   listGames: vi.fn(),
   listWorlds: vi.fn(),
+  listStarterCharacters: vi.fn(),
+  createStarterCharacter: vi.fn(),
 }))
+
+function makeStarter(overrides: Partial<StarterCharacter> = {}): StarterCharacter {
+  return {
+    id: 'torin-ironshield',
+    name: 'Torin Ironshield',
+    tagline: 'Stalwart dwarf shield-bearer.',
+    blurb: 'Hardened in mountain garrisons.',
+    role: 'Frontline Tank',
+    portrait_id: 'knight',
+    tags: ['melee', 'tank'],
+    race: 'Dwarf',
+    char_class: 'Fighter',
+    level: 1,
+    background: 'Soldier',
+    alignment: 'lawful_good',
+    strength: 15,
+    dexterity: 12,
+    constitution: 14,
+    intelligence: 8,
+    wisdom: 13,
+    charisma: 10,
+    skill_proficiencies: ['athletics', 'intimidation'],
+    skill_expertise: [],
+    tool_proficiencies: ['land_vehicle', 'dice_set'],
+    languages: ['common', 'dwarvish'],
+    backstory: 'Held the causeway.',
+    personality_traits: ['Stalwart'],
+    ideal: 'Duty',
+    bond: 'Iron insignia',
+    flaw: 'Slow to trust stealth',
+    max_hp: 12,
+    armor_class: 18,
+    speed: 25,
+    gold: 70,
+    starting_weapon: 'Longsword',
+    spell_count: 0,
+    ...overrides,
+  }
+}
 
 function makeCharacter(overrides: Partial<Character> = {}): Character {
   return {
@@ -87,6 +128,8 @@ describe('HomeView', () => {
     vi.clearAllMocks()
     vi.mocked(listGames).mockResolvedValue([])
     vi.mocked(listCharacters).mockResolvedValue([])
+    vi.mocked(listStarterCharacters).mockResolvedValue([])
+    vi.mocked(createStarterCharacter).mockResolvedValue(makeCharacter({ id: 42, name: 'Torin Ironshield' }))
   })
 
   it('renders the wide illustrated AutoDM banner', async () => {
@@ -307,5 +350,20 @@ describe('HomeView', () => {
     await screen.findByText(/no adventures in progress yet/i)
 
     expect(vi.mocked(listWorlds)).not.toHaveBeenCalled()
+  })
+
+  it('renders starter heroes below Your Heroes and launches straight into world selection', async () => {
+    vi.mocked(listStarterCharacters).mockResolvedValue([makeStarter()])
+
+    renderHome()
+
+    const starterHeading = await screen.findByRole('heading', { name: /starter heroes/i })
+    const heroesHeading = screen.getByRole('heading', { name: /your heroes/i })
+    expect(followsEarlier(heroesHeading, starterHeading)).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play Torin Ironshield' }))
+
+    expect(vi.mocked(createStarterCharacter)).toHaveBeenCalledWith('torin-ironshield')
+    expect(await screen.findByText('world-generation-route')).toBeInTheDocument()
   })
 })

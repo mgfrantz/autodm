@@ -1,15 +1,19 @@
 import { InlineIcon } from '../components/Icon'
+import ThemeToggle from '../components/ThemeToggle'
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import StarterHeroGrid from '../components/character/StarterHeroGrid'
 import {
   createGame,
+  createStarterCharacter,
   generateWorld,
   launchStarterAdventure,
   listAdventures,
   listCharacters,
+  listStarterCharacters,
 } from '../stores/api'
-import type { AdventureSummary, Character } from '../types'
+import type { AdventureSummary, Character, StarterCharacter } from '../types'
 
 /**
  * World creation — pick a hero, then either open a ready-made adventure or
@@ -140,6 +144,10 @@ export default function WorldGeneration() {
   const [heroStatus, setHeroStatus] = useState<FetchStatus>('loading')
   const [heroReload, setHeroReload] = useState(0)
   const [heroId, setHeroId] = useState<number | null>(preselectedId)
+  const [starters, setStarters] = useState<StarterCharacter[]>([])
+  const [showStarters, setShowStarters] = useState<boolean>(preselectedId === null)
+  const [starterBusyId, setStarterBusyId] = useState<string | null>(null)
+  const [starterError, setStarterError] = useState<string | null>(null)
 
   // --- Adventure / world form --------------------------------------------
   const [mode, setMode] = useState<Mode>('generate')
@@ -187,10 +195,33 @@ export default function WorldGeneration() {
     }
   }, [adventureReload])
 
+  useEffect(() => {
+    let cancelled = false
+    listStarterCharacters()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) setStarters(list)
+      })
+      .catch(() => { /* starter roster is optional */ })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const selectedHero = useMemo(
     () => heroes.find((hero) => hero.id === heroId) ?? null,
     [heroes, heroId],
   )
+
+  const availableStarters = useMemo(() => {
+    if (heroes.length === 0) return starters
+    const ownedKeys = new Set(
+      heroes.map((h) => `${h.name.trim().toLowerCase()}::${h.char_class.trim().toLowerCase()}`),
+    )
+    const filtered = starters.filter(
+      (s) => !ownedKeys.has(`${s.name.trim().toLowerCase()}::${s.char_class.trim().toLowerCase()}`),
+    )
+    return filtered
+  }, [heroes, starters])
 
   /** A preselected id that isn't in the fetched list (deleted hero, stale link). */
   const missingPreselectedHero =
@@ -201,6 +232,23 @@ export default function WorldGeneration() {
   const chooseHero = (id: number) => {
     setHeroId(id)
     setError(null)
+  }
+
+  const handleRecruitStarter = async (starter: StarterCharacter) => {
+    if (busy || starterBusyId) return
+    setStarterBusyId(starter.id)
+    setStarterError(null)
+    setError(null)
+    try {
+      const created = await createStarterCharacter(starter.id)
+      setHeroes((prev) => [created, ...prev])
+      setHeroStatus('loaded')
+      setHeroId(created.id)
+    } catch {
+      setStarterError(`Couldn't recruit ${starter.name}. Please try again.`)
+    } finally {
+      setStarterBusyId(null)
+    }
   }
 
   const ensureHero = (): boolean => {
@@ -256,18 +304,20 @@ export default function WorldGeneration() {
 
   return (
     <div className="view-enter mx-auto max-w-3xl p-4 sm:p-8">
-      <header className="mb-6 sm:mb-8">
-        <p className="font-fantasy text-[11px] uppercase tracking-[0.3em] text-gold-400/90">
+      <header className="mb-6 sm:mb-8 border-b border-outline-variant pb-5">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <Link to="/" className="text-xs font-bold text-on-surface-variant hover:text-primary transition-colors">
+            ← Back to Campaigns
+          </Link>
+          <ThemeToggle />
+        </div>
+        <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-primary">
           The Campaign Book
         </p>
-        <h1 className="mt-2 font-fantasy text-3xl text-parchment-200 sm:text-4xl">
+        <h1 className="mt-1.5 font-headline text-3xl font-bold text-on-surface sm:text-4xl">
           Forge Your World
         </h1>
-        <span
-          aria-hidden="true"
-          className="mt-3 block h-px w-28 bg-gradient-to-r from-gold-400/80 to-transparent"
-        />
-        <p className="mt-3 max-w-xl text-sm text-parchment-400 sm:text-base">
+        <p className="mt-2 max-w-xl text-sm text-on-surface-variant sm:text-base">
           Choose a ready-made adventure, or let the Dungeon Master craft a realm around your
           hero.
         </p>
@@ -388,6 +438,48 @@ export default function WorldGeneration() {
             </div>
           </>
         )}
+
+        {availableStarters.length > 0 && (
+          <div className="mt-5 border-t border-outline-variant pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-headline text-lg font-bold text-on-surface">
+                  Or recruit a starter hero
+                </h3>
+                {showStarters && (
+                  <p className="text-xs text-on-surface-variant">
+                    Pick a ready-made level 1 hero equipped with starting gear and spells.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-expanded={showStarters}
+                onClick={() => setShowStarters((open) => !open)}
+                className="btn-secondary px-3 py-1 text-xs"
+              >
+                {showStarters ? 'Hide starter heroes' : '+ Recruit a starter hero'}
+              </button>
+            </div>
+            {starterError && (
+              <p role="alert" className="mt-2 text-sm text-blood-400">
+                {starterError}
+              </p>
+            )}
+            {showStarters && (
+              <div className="mt-3">
+                <StarterHeroGrid
+                  starters={availableStarters}
+                  busyId={starterBusyId}
+                  disabled={busy}
+                  compact
+                  primaryLabel="Recruit & Select"
+                  onQuickStart={handleRecruitStarter}
+                />
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* ================= II. Adventure ================= */}
@@ -418,7 +510,12 @@ export default function WorldGeneration() {
                 : 'border-parchment-700/60 bg-parchment-900/40 text-parchment-300 hover:border-parchment-600 hover:bg-parchment-800/70'
             }`}
           >
-            <span className="block font-fantasy text-sm">Ready-Made Adventures</span>
+            <span className="flex items-center justify-between gap-2">
+              <span className="block font-fantasy text-sm">Ready-Made Adventures</span>
+              <span className="rounded border border-primary/40 bg-surface-container px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-primary">
+                Instant
+              </span>
+            </span>
             <span className="mt-0.5 block text-xs text-parchment-400">
               Hand-crafted tales, playable right away
             </span>

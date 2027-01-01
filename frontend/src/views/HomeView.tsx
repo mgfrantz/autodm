@@ -1,8 +1,10 @@
 import Icon, { InlineIcon } from '../components/Icon'
+import ThemeToggle from '../components/ThemeToggle'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { listCharacters, listGames } from '../stores/api'
-import type { Character } from '../types'
+import StarterHeroGrid from '../components/character/StarterHeroGrid'
+import { createStarterCharacter, listCharacters, listGames, listStarterCharacters } from '../stores/api'
+import type { Character, StarterCharacter } from '../types'
 
 /** A saved campaign, as returned by GET /api/game/ (see backend `list_games`). */
 interface GameSummary {
@@ -63,6 +65,9 @@ export default function HomeView() {
 
   const [gamesState, setGamesState] = useState<SectionState<GameSummary>>(INITIAL_GAMES)
   const [charactersState, setCharactersState] = useState<SectionState<Character>>(INITIAL_CHARACTERS)
+  const [starters, setStarters] = useState<StarterCharacter[]>([])
+  const [starterBusyId, setStarterBusyId] = useState<string | null>(null)
+  const [starterError, setStarterError] = useState<string | null>(null)
 
   // Bumped by each section's Retry button to refetch just that section.
   const [gamesReload, setGamesReload] = useState(0)
@@ -98,27 +103,65 @@ export default function HomeView() {
     }
   }, [charactersReload])
 
+  useEffect(() => {
+    let cancelled = false
+    listStarterCharacters()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) setStarters(list)
+      })
+      .catch(() => { /* starter roster is optional on Home */ })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const retryGames = () => setGamesReload((n) => n + 1)
   const retryCharacters = () => setCharactersReload((n) => n + 1)
 
+  const handleQuickStartStarter = async (starter: StarterCharacter) => {
+    if (starterBusyId) return
+    setStarterBusyId(starter.id)
+    setStarterError(null)
+    try {
+      const character = await createStarterCharacter(starter.id)
+      navigate('/world/new', { state: { characterId: character.id } })
+    } catch {
+      setStarterError(`Couldn't prepare ${starter.name}. Please try again.`)
+      setStarterBusyId(null)
+    }
+  }
+
   return (
-    <main className="view-enter mx-auto max-w-6xl px-4 py-5 sm:px-8 sm:py-10">
-      <header className="relative isolate overflow-hidden rounded-2xl bg-[#225462]">
+    <main className="view-enter mx-auto max-w-6xl px-4 py-5 sm:px-8 sm:py-8">
+      <div className="mb-4 flex items-center justify-between gap-2 border-b border-outline-variant pb-3">
+        <div className="flex items-center gap-2">
+          <Icon name="d20" size={20} className="text-primary" />
+          <span className="font-headline text-xl font-bold text-on-surface">Slate Chronicle</span>
+          <span className="text-outline-variant" aria-hidden="true">/</span>
+          <span className="font-mono text-xs font-medium text-on-surface-variant">Campaign Folio</span>
+        </div>
+        <ThemeToggle />
+      </div>
+
+      <header className="relative isolate overflow-hidden rounded border border-outline-variant bg-[#004549]">
         <img
           data-testid="banner-art"
           src={CAMPAIGN_ART}
           alt=""
-          className="absolute inset-0 -z-20 h-full w-full object-cover object-[70%_center] mix-blend-luminosity"
+          className="absolute inset-0 -z-20 h-full w-full object-cover object-[70%_center] opacity-80"
         />
-        <div aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-r from-background/95 via-background/50 to-transparent" />
-        <div className="px-6 py-10 sm:px-12 sm:py-16">
-          <h1 className="flex items-center gap-3 text-4xl font-semibold tracking-tighter sm:text-6xl">
-            <Icon name="d20" className="size-10 text-primary sm:size-14" /> AutoDM
+        <div aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-r from-[#091c1e]/95 via-[#091c1e]/70 to-[#091c1e]/20" />
+        <div className="px-6 py-10 sm:px-12 sm:py-16 text-white">
+          <h1 className="flex items-center gap-3 font-headline text-4xl font-bold tracking-tight sm:text-6xl text-white">
+            <Icon name="d20" className="size-10 text-[#92D5DA] sm:size-12" /> AutoDM
           </h1>
-          <p className="mb-7 mt-3 max-w-64 text-sm text-parchment-200 sm:max-w-none sm:text-base">
-            A D&D adventure guided by your AI Dungeon Master
+          <p className="mb-7 mt-3 max-w-md text-sm text-[#E1E9EA] sm:text-base">
+            A D&amp;D adventure guided by your AI Dungeon Master
           </p>
-          <Link to="/character/new" className="btn-primary">
+          <Link
+            to="/character/new"
+            className="inline-flex min-h-10 items-center justify-center gap-2 rounded border border-transparent bg-[#F8FAF9] px-5 py-2.5 text-sm font-bold text-[#004549] transition-colors duration-state-change hover:bg-[#DBE4E5]"
+          >
             <InlineIcon name="plus" /> Begin a New Adventure
           </Link>
         </div>
@@ -174,13 +217,13 @@ export default function HomeView() {
                       alt=""
                       className="h-24 w-full object-cover grayscale transition-[filter] group-hover:grayscale-0"
                     />
-                    <div className="p-3">
-                      <h3 className="truncate font-semibold text-parchment-200">{game.name}</h3>
-                      <p className="mt-0.5 truncate text-sm text-parchment-400">
+                    <div className="p-3.5">
+                      <h3 className="truncate font-headline text-xl font-bold text-on-surface">{game.name}</h3>
+                      <p className="mt-0.5 truncate text-sm text-on-surface-variant">
                         {game.character_name} in {game.world_name}
                       </p>
                       {updated && (
-                        <p className="mt-1 text-xs text-gold-400/90">Updated {updated}</p>
+                        <p className="mt-1.5 font-mono text-xs text-primary tabular-nums">Updated {updated}</p>
                       )}
                     </div>
                   </Link>
@@ -232,12 +275,12 @@ export default function HomeView() {
                   className="flex flex-col gap-1 py-4"
                 >
                   <div className="min-w-0">
-                    <h3 className="truncate font-semibold text-parchment-200">{character.name}</h3>
-                    <p className="truncate text-sm text-parchment-400">
+                    <h3 className="truncate font-headline text-xl font-bold text-on-surface">{character.name}</h3>
+                    <p className="truncate text-sm text-on-surface-variant">
                       Level {character.level} {character.race} {character.char_class}
                     </p>
                   </div>
-                  <p className="text-sm text-parchment-400">
+                  <p className="font-mono text-xs text-on-surface-variant tabular-nums">
                     HP {character.current_hp}/{character.max_hp}
                     <span aria-hidden="true" className="mx-1.5">
                       ·
@@ -257,6 +300,33 @@ export default function HomeView() {
           )}
         </section>
       </div>
+
+      {starters.length > 0 && (
+        <section
+          aria-labelledby="starter-heroes-heading"
+          className="mt-10 border-t border-outline-variant pt-7"
+        >
+          <div className="mb-4">
+            <h2 id="starter-heroes-heading" className="title-fantasy">
+              Starter Heroes
+            </h2>
+            <p className="mt-1 text-sm text-on-surface-variant">
+              Pick a pre-built level 1 hero equipped with starting gear and spells to launch straight into a world.
+            </p>
+          </div>
+          {starterError && (
+            <p role="alert" className="mb-3 text-sm text-blood-400">
+              {starterError}
+            </p>
+          )}
+          <StarterHeroGrid
+            starters={starters}
+            busyId={starterBusyId}
+            primaryLabel="Play"
+            onQuickStart={handleQuickStartStarter}
+          />
+        </section>
+      )}
     </main>
   )
 }

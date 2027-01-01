@@ -128,6 +128,24 @@ describe('SpellCastCard', () => {
     render(<SpellCastCard event={spellEvent()} />)
     expect(screen.queryByLabelText('Dismiss spell cast result')).toBeNull()
   })
+
+  it('hides HP bar and Defeated badge when target HP fields are null', () => {
+    render(<SpellCastCard event={spellEvent({
+      spell_name: 'Magic Missile',
+      level: 1,
+      slot_level: 1,
+      hit: null,
+      attack_total: undefined,
+      damage: 12,
+      damage_type: 'force',
+      target: undefined,
+      target_remaining_hp: null as unknown as undefined,
+      target_max_hp: null as unknown as undefined,
+    })} />)
+    expect(screen.getByText(/12 force damage/)).toBeTruthy()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.queryByText(/Defeated/)).toBeNull()
+  })
 })
 
 describe('SpellCastCard — AoE mode (Phase 3.5b)', () => {
