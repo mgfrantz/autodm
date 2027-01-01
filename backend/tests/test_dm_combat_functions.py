@@ -320,6 +320,8 @@ class TestDmRollInitiative:
             ]
             dm_roll_initiative(encounter)
         assert encounter.started is True
+        assert encounter.round_number == 1
+        assert encounter.current_turn_index == 0
 
     def test_roll_initiative_updates_turn_order(self):
         """The encounter's turn_order is updated to match the sorted order."""

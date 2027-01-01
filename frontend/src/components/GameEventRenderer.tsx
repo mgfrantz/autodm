@@ -45,6 +45,10 @@ interface GameEventRendererProps {
   collapsed?: boolean
   /** Called when the user clicks a collapsed event to expand it (or vice-versa). */
   onToggleCollapse?: () => void
+  /** Forwarded to CheckPromptCard when a player check finishes resolving. */
+  onCheckResolved?: (result: GameEvent) => void
+  /** Forwarded to CheckPromptCard for 1-tap follow-up submission to the DM. */
+  onContinueWithCheck?: (message: string) => void
 }
 
 export default function GameEventRenderer({
@@ -54,6 +58,8 @@ export default function GameEventRenderer({
   animate = false,
   collapsed = false,
   onToggleCollapse,
+  onCheckResolved,
+  onContinueWithCheck,
 }: GameEventRendererProps) {
   // Collapsed view — compact, accent-coloured one-line summary inside a dark
   // readout inset so all damage/school/rarity hues stay high-contrast in both themes.
@@ -71,7 +77,15 @@ export default function GameEventRenderer({
       card = <DiceRollCard event={event} onDismiss={onDismiss} animate={animate} />
       break
     case 'check_prompt':
-      card = <CheckPromptCard event={event} gameId={gameId} onDismiss={onDismiss} />
+      card = (
+        <CheckPromptCard
+          event={event}
+          gameId={gameId}
+          onDismiss={onDismiss}
+          onResolved={onCheckResolved}
+          onContinueWithResult={onContinueWithCheck}
+        />
+      )
       break
     case 'attack':
       card = <AttackCard event={event} onDismiss={onDismiss} animate={animate} />

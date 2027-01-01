@@ -292,3 +292,18 @@ class TestResolveCheckEndpoint:
             json={"skill": "Perception", "dc": 15},
         )
         assert response.status_code == 404
+
+    def test_resolve_check_persists_system_story_entry(self, client, db_session):
+        _, _, save = _make_game_save(db_session)
+        response = client.post(
+            f"/api/game/{save.id}/resolve-check",
+            json={"skill": "Investigation", "dc": 12},
+        )
+        assert response.status_code == 200
+        db_session.expire_all()
+        refreshed = db_session.query(GameSave).filter(GameSave.id == save.id).first()
+        log = json.loads(refreshed.story_log)
+        assert len(log) >= 1
+        assert log[-1]["role"] == "system"
+        assert "Investigation Check" in log[-1]["content"]
+        assert "DC 12" in log[-1]["content"]

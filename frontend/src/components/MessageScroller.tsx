@@ -20,7 +20,7 @@ export default function MessageScroller({ children, compact }: { children: React
   }, [following])
 
   return (
-    <div className={`relative flex flex-1 flex-col ${compact ? 'min-h-[36vh] max-h-[58vh]' : 'min-h-48'}`}>
+    <div className={`relative flex flex-1 flex-col min-h-0 ${compact ? 'min-h-[34vh] max-h-[52dvh]' : 'min-h-48 max-h-[58dvh] lg:max-h-none'}`}>
       <div
         ref={viewport}
         className="flex-1 overflow-y-auto rounded"

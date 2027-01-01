@@ -7,6 +7,7 @@ import { useGameStore } from '../stores/gameStore'
 import type { CombatState, StoryEntry, Attack, WorldMapData, SaveSlotSummary, RestInfo, CombatActionResult, EquipmentCombatStats, CharacterFeatsResponse, SkillCheckResolution, GameEvent, GeneratedImage } from '../types'
 import SkillCheckResolutionCard from '../components/SkillCheckResolutionCard'
 import GameEventRenderer from '../components/GameEventRenderer'
+import MarkdownProse from '../components/MarkdownProse'
 import { shouldCollapse } from '../utils/gameEvents'
 import BattleMap from '../components/BattleMap'
 import DiceTray from '../components/DiceTray'
@@ -174,6 +175,7 @@ export default function GameView() {
   const [activeTab, setActiveTab] = useState<'chronicle' | 'sheet' | 'quests'>('chronicle')
   const [combatBusy, setCombatBusy] = useState(false)
   const [sceneCollapsed, setSceneCollapsed] = useState(false)
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false)
   // Load resilience: a failed game fetch must not trap the player on an
   // endless "Loading…" screen. `loadAttempt` re-runs the load effect on retry.
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -251,6 +253,7 @@ export default function GameView() {
     setCombatState(null)
     setLoadError(null)
     setActionSuggestions([])
+    setSuggestionsLoading(false)
     setSkillCheckResolution(null)
     setGameEvents([])
     resetStreamingText()
@@ -390,13 +393,26 @@ export default function GameView() {
     if (!token) return
     setError(null)
     setLoading(true)
+    setSuggestionsLoading(false)
     resetStreamingText()
     setActionSuggestions([])
     try {
       await streamStartAdventure(
         gid,
         (chunk) => appendStreamingChunk(token, chunk),
-        (suggestions) => { if (isCurrentTurn(token)) setActionSuggestions(suggestions) },
+        (suggestions, activeQuests) => {
+          if (!isCurrentTurn(token)) return
+          setActionSuggestions(suggestions)
+          if (Array.isArray(activeQuests)) {
+            const current = useGameStore.getState().gameState
+            if (current) {
+              useGameStore.getState().setGameState({
+                ...current,
+                game_state: { ...current.game_state, active_quests: activeQuests },
+              })
+            }
+          }
+        },
         token.signal,
       )
       if (!isCurrentTurn(token)) return
@@ -426,6 +442,7 @@ export default function GameView() {
     const optimisticEntry: StoryEntry = { role: 'player', content: action, timestamp: new Date().toISOString() }
     if (overrideAction === undefined) setActionInput('')
     setActionSuggestions([])
+    setSuggestionsLoading(false)
     setSkillCheckResolution(null)
     setGameEvents([])
     setExpandedEvents(new Set())
@@ -447,6 +464,7 @@ export default function GameView() {
             useGameStore.getState().commitTurn(turn, optimisticEntry)
             committed = true
             updatesRef.current = token
+            setSuggestionsLoading(true)
             void fetchTurnUpdates(gid, turn.id, token.signal).then((result) => {
               const store = useGameStore.getState()
               if (token.signal.aborted || result.turn_id !== store.lastTurn) return
@@ -454,6 +472,10 @@ export default function GameView() {
               setActionSuggestions(result.action_suggestions)
             }).catch(() => {
               // The mechanical turn is committed. The next action joins any pending analysis.
+            }).finally(() => {
+              if (!token.signal.aborted && updatesRef.current === token) {
+                setSuggestionsLoading(false)
+              }
             })
           } else if (combatActive) {
             // Single combat refresh for the turn, awaited by the SSE client
@@ -841,7 +863,13 @@ export default function GameView() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-surface text-on-surface view-enter pb-14 md:pb-0">
+    <div
+      className={
+        activeTab === 'chronicle' && !inCombat
+          ? 'min-h-screen lg:h-dvh lg:overflow-hidden flex flex-col bg-surface text-on-surface view-enter pb-14 md:pb-0'
+          : 'min-h-screen flex flex-col bg-surface text-on-surface view-enter pb-14 md:pb-0'
+      }
+    >
       {/* Hidden audio element drives auto-narration playback. */}
       <audio ref={autoNarrateRef} className="hidden" />
 
@@ -900,7 +928,7 @@ export default function GameView() {
               <div className="hidden sm:flex items-center gap-1.5 rounded border border-outline-variant bg-surface-low px-2.5 py-1">
                 <span className="h-2 w-2 rounded-full bg-secondary" aria-hidden="true" />
                 <span className="font-mono text-xs font-medium text-on-surface tabular-nums">
-                  Round {combatState?.round ?? combatState?.encounter?.round_number ?? 1}
+                  Round {combatState?.round || combatState?.encounter?.round_number || 1}
                   {currentTurnCombatant ? ` · ${currentTurnCombatant.name}` : ''}
                 </span>
               </div>
@@ -1050,7 +1078,7 @@ export default function GameView() {
               <BattleMap
                 encounter={combatState.encounter}
                 currentTurnId={combatState.current_turn_id || null}
-                roundNumber={combatState.round ?? combatState.encounter.round_number ?? 1}
+                roundNumber={combatState.round || combatState.encounter.round_number || 1}
                 isPlayerTurn={isPlayerTurn}
                 busy={combatBusy}
                 onMove={handleMove}
@@ -1104,9 +1132,9 @@ export default function GameView() {
             ) : null}
 
             {/* Two-Column Chronicle + Hero/Dice Rail */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start flex-1 min-h-0">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch flex-1 min-h-0">
               {/* Left: Narrative Chronicle Column */}
-              <section aria-label="Adventure Chronicle" className="lg:col-span-8 flex flex-col gap-3 min-w-0">
+              <section aria-label="Adventure Chronicle" className="lg:col-span-8 flex flex-col gap-3 min-w-0 lg:h-full lg:min-h-0">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-outline-variant pb-2">
                   <h2 className="font-headline text-2xl sm:text-3xl font-bold text-on-surface truncate">
                     {gameState.game_state?.location || gameState.world.name}
@@ -1139,17 +1167,22 @@ export default function GameView() {
                           : entry.role === 'system' ? <><InlineIcon name="info" /> System</>
                           : <><InlineIcon name="user" /> {gameState.character.name}</>}
                       </div>
-                      <div
-                        className={`whitespace-pre-wrap break-words ${
-                          entry.role === 'dm'
-                            ? 'text-[15px] sm:text-base leading-7 text-on-surface'
-                            : entry.role === 'system'
-                            ? 'font-mono text-xs leading-5 text-on-surface-variant'
-                            : 'text-sm sm:text-[15px] leading-6 text-on-surface'
-                        }`}
-                      >
-                        {entry.content}
-                      </div>
+                      {entry.role === 'dm' ? (
+                        <MarkdownProse
+                          content={entry.content}
+                          className="text-[15px] sm:text-base leading-7 text-on-surface"
+                        />
+                      ) : (
+                        <div
+                          className={`whitespace-pre-wrap break-words ${
+                            entry.role === 'system'
+                              ? 'font-mono text-xs leading-5 text-on-surface-variant'
+                              : 'text-sm sm:text-[15px] leading-6 text-on-surface'
+                          }`}
+                        >
+                          {entry.content}
+                        </div>
+                      )}
                     </article>
                   ))}
 
@@ -1159,10 +1192,11 @@ export default function GameView() {
                         <InlineIcon name="sword" /> Dungeon Master
                         <span className="ml-1 font-mono text-[11px] normal-case text-on-surface-variant animate-pulse">narrating…</span>
                       </div>
-                      <div className="text-[15px] sm:text-base leading-7 whitespace-pre-wrap break-words">
-                        {streamingText}
-                        <span className="inline-block w-2 h-4 ml-0.5 bg-primary animate-pulse align-middle" />
-                      </div>
+                      <MarkdownProse
+                        content={streamingText}
+                        streaming
+                        className="text-[15px] sm:text-base leading-7 text-on-surface"
+                      />
                     </article>
                   )}
 
@@ -1197,6 +1231,24 @@ export default function GameView() {
                         animate
                         collapsed={isCollapsed}
                         onDismiss={() => setGameEvents((prev) => prev.filter((t) => t.uid !== uid))}
+                        onCheckResolved={(result) => {
+                          const d = result.data
+                          const rolls = d.rolls ?? []
+                          const mod = d.modifier ?? 0
+                          const total = d.total ?? 0
+                          const rollPart = rolls.length === 1
+                            ? `${rolls[0]} ${mod >= 0 ? '+' : '-'} ${Math.abs(mod)} = ${total}`
+                            : String(total)
+                          const line = d.dc !== undefined && d.dc !== null
+                            ? `🎲 ${result.label}: ${rollPart} vs DC ${d.dc} → ${d.success ? 'Success' : 'Failure'}`
+                            : `🎲 ${result.label}: ${rollPart}`
+                          addToStory({
+                            role: 'system',
+                            content: line,
+                            timestamp: new Date().toISOString(),
+                          })
+                        }}
+                        onContinueWithCheck={(msg) => void handleAction(msg)}
                         onToggleCollapse={() => {
                           if (isCollapsed) {
                             setCollapsedEvents((s) => { const n = new Set(s); n.delete(uid); return n })
@@ -1245,35 +1297,55 @@ export default function GameView() {
                         <InlineIcon name="send" /> Act
                       </button>
                     </div>
-                    <div className="flex gap-1.5 mt-2 flex-wrap">
-                      {actionSuggestions.length > 0 && actionSuggestions.slice(0, 6).map((suggestion, idx) => (
-                        <button
-                          type="button"
-                          key={`ai-${idx}`}
-                          onClick={() => { setActionInput(suggestion); setActionSuggestions([]); promptRef.current?.focus() }}
-                          className="max-w-full truncate rounded-full border border-outline-variant bg-surface-low px-3 py-1 text-xs font-bold text-on-surface transition-colors duration-state-change hover:border-primary hover:bg-surface-variant hover:text-primary"
-                          title={`Suggested action: ${suggestion}`}
-                        >
-                          <InlineIcon name="sparkles" /> {suggestion}
-                        </button>
-                      ))}
-                      {actionSuggestions.length === 0 && ['Look around', 'Check inventory', 'Check my stats'].map((q) => (
-                        <button
-                          type="button"
-                          key={q}
-                          onClick={() => { setActionInput(q); promptRef.current?.focus() }}
-                          className="max-w-full truncate rounded-full border border-outline-variant bg-surface-low px-3 py-1 text-xs font-bold text-on-surface-variant transition-colors duration-state-change hover:border-primary hover:text-primary"
-                        >
-                          {q}
-                        </button>
-                      ))}
+                    <div className="flex gap-1.5 mt-2 flex-wrap items-center">
+                      {actionSuggestions.length > 0 && actionSuggestions.slice(0, 6).map((suggestion, idx) => {
+                        const selected = actionInput === suggestion
+                        return (
+                          <button
+                            type="button"
+                            key={`ai-${idx}`}
+                            aria-pressed={selected}
+                            onClick={() => { setActionInput(suggestion); promptRef.current?.focus() }}
+                            className={`max-w-full truncate rounded-full border px-3 py-1 text-xs font-bold transition-colors duration-state-change hover:border-primary hover:bg-surface-variant hover:text-primary ${
+                              selected
+                                ? 'border-primary bg-surface-variant text-primary'
+                                : 'border-outline-variant bg-surface-low text-on-surface'
+                            }`}
+                            title={`Suggested action: ${suggestion}`}
+                          >
+                            <InlineIcon name="sparkles" /> {suggestion}
+                          </button>
+                        )
+                      })}
+                      {actionSuggestions.length === 0 && (
+                        <>
+                          {suggestionsLoading && (
+                            <span
+                              role="status"
+                              className="inline-flex items-center gap-1 rounded-full border border-outline-variant bg-surface-low px-2.5 py-1 text-xs font-mono text-on-surface-variant animate-pulse"
+                            >
+                              Updating suggestions…
+                            </span>
+                          )}
+                          {['Look around', 'Check inventory', 'Check my stats'].map((q) => (
+                            <button
+                              type="button"
+                              key={q}
+                              onClick={() => { setActionInput(q); promptRef.current?.focus() }}
+                              className="max-w-full truncate rounded-full border border-outline-variant bg-surface-low px-3 py-1 text-xs font-bold text-on-surface-variant transition-colors duration-state-change hover:border-primary hover:text-primary"
+                            >
+                              {q}
+                            </button>
+                          ))}
+                        </>
+                      )}
                     </div>
                   </form>
                 )}
               </section>
 
               {/* Right: Hero Ledger + Combat Tracker + Quick Dice Tray */}
-              <aside aria-label="Hero Ledger and Dice Tray" className="lg:col-span-4 space-y-4 min-w-0">
+              <aside aria-label="Hero Ledger and Dice Tray" className="lg:col-span-4 space-y-4 min-w-0 lg:h-full lg:overflow-y-auto lg:pr-1">
                 {/* Hero Ledger */}
                 <div className="panel p-4">
                   <div className="flex items-start justify-between gap-2 mb-3 border-b border-outline-variant pb-2">
@@ -1289,9 +1361,10 @@ export default function GameView() {
                     <button
                       type="button"
                       onClick={() => setActiveTab('sheet')}
+                      title="Open Character & Gear tab"
                       className="text-xs font-bold text-primary hover:underline shrink-0"
                     >
-                      Sheet
+                      View Sheet →
                     </button>
                   </div>
 
@@ -1411,24 +1484,32 @@ export default function GameView() {
                   )}
 
                   {/* Quick Weapon Summary */}
-                  {equipmentStats && equipmentStats.attacks.length > 0 && (
-                    <div className="mt-3 pt-2.5 border-t border-outline-variant space-y-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">Attacks</span>
-                      {equipmentStats.attacks.map((atk, i) => (
-                        <div key={i} className="flex justify-between text-xs text-on-surface">
-                          <span className="flex items-center gap-1">
-                            <Icon name={atk.ranged ? 'bow' : 'sword'} size={12} className="text-secondary" />
-                            {atk.name}
-                          </span>
-                          <span className="font-mono font-semibold tabular-nums text-on-surface-variant">
-                            +{atk.attack_bonus} · {atk.damage_dice_count > 0
-                              ? `${atk.damage_dice_count}d${atk.damage_dice_sides}${atk.damage_bonus >= 0 ? '+' : ''}${atk.damage_bonus}`
-                              : `${atk.damage_bonus}`}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  {equipmentStats && equipmentStats.attacks.length > 0 && (() => {
+                    const hasWeapon = equipmentStats.attacks.some((atk) => atk.name !== 'Unarmed Strike')
+                    const visibleAttacks = hasWeapon
+                      ? equipmentStats.attacks.filter(
+                          (atk) => !(atk.name === 'Unarmed Strike' && atk.damage_dice_count === 0),
+                        )
+                      : equipmentStats.attacks
+                    return (
+                      <div className="mt-3 pt-2.5 border-t border-outline-variant space-y-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">Attacks</span>
+                        {visibleAttacks.map((atk, i) => (
+                          <div key={i} className="flex justify-between text-xs text-on-surface">
+                            <span className="flex items-center gap-1">
+                              <Icon name={atk.ranged ? 'bow' : 'sword'} size={12} className="text-secondary" />
+                              {atk.name}
+                            </span>
+                            <span className="font-mono font-semibold tabular-nums text-on-surface-variant">
+                              +{atk.attack_bonus} · {atk.damage_dice_count > 0
+                                ? `${atk.damage_dice_count}d${atk.damage_dice_sides}${atk.damage_bonus >= 0 ? '+' : ''}${atk.damage_bonus}`
+                                : `${Math.max(1, atk.damage_bonus)} dmg`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  })()}
                 </div>
 
                 {/* Combat Tracker */}

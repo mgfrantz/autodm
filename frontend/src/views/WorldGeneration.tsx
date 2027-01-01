@@ -145,6 +145,7 @@ export default function WorldGeneration() {
   const [heroReload, setHeroReload] = useState(0)
   const [heroId, setHeroId] = useState<number | null>(preselectedId)
   const [starters, setStarters] = useState<StarterCharacter[]>([])
+  const [showStarters, setShowStarters] = useState<boolean>(preselectedId === null)
   const [starterBusyId, setStarterBusyId] = useState<string | null>(null)
   const [starterError, setStarterError] = useState<string | null>(null)
 
@@ -210,6 +211,17 @@ export default function WorldGeneration() {
     () => heroes.find((hero) => hero.id === heroId) ?? null,
     [heroes, heroId],
   )
+
+  const availableStarters = useMemo(() => {
+    if (heroes.length === 0) return starters
+    const ownedKeys = new Set(
+      heroes.map((h) => `${h.name.trim().toLowerCase()}::${h.char_class.trim().toLowerCase()}`),
+    )
+    const filtered = starters.filter(
+      (s) => !ownedKeys.has(`${s.name.trim().toLowerCase()}::${s.char_class.trim().toLowerCase()}`),
+    )
+    return filtered
+  }, [heroes, starters])
 
   /** A preselected id that isn't in the fetched list (deleted hero, stale link). */
   const missingPreselectedHero =
@@ -427,27 +439,45 @@ export default function WorldGeneration() {
           </>
         )}
 
-        {starters.length > 0 && (
+        {availableStarters.length > 0 && (
           <div className="mt-5 border-t border-outline-variant pt-4">
-            <h3 className="font-headline text-lg font-bold text-on-surface">
-              Or recruit a starter hero
-            </h3>
-            <p className="mb-3 text-xs text-on-surface-variant">
-              Pick a ready-made level 1 hero equipped with starting gear and spells.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-headline text-lg font-bold text-on-surface">
+                  Or recruit a starter hero
+                </h3>
+                {showStarters && (
+                  <p className="text-xs text-on-surface-variant">
+                    Pick a ready-made level 1 hero equipped with starting gear and spells.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-expanded={showStarters}
+                onClick={() => setShowStarters((open) => !open)}
+                className="btn-secondary px-3 py-1 text-xs"
+              >
+                {showStarters ? 'Hide starter heroes' : '+ Recruit a starter hero'}
+              </button>
+            </div>
             {starterError && (
-              <p role="alert" className="mb-3 text-sm text-blood-400">
+              <p role="alert" className="mt-2 text-sm text-blood-400">
                 {starterError}
               </p>
             )}
-            <StarterHeroGrid
-              starters={starters}
-              busyId={starterBusyId}
-              disabled={busy}
-              compact
-              primaryLabel="Recruit & Select"
-              onQuickStart={handleRecruitStarter}
-            />
+            {showStarters && (
+              <div className="mt-3">
+                <StarterHeroGrid
+                  starters={availableStarters}
+                  busyId={starterBusyId}
+                  disabled={busy}
+                  compact
+                  primaryLabel="Recruit & Select"
+                  onQuickStart={handleRecruitStarter}
+                />
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -480,7 +510,12 @@ export default function WorldGeneration() {
                 : 'border-parchment-700/60 bg-parchment-900/40 text-parchment-300 hover:border-parchment-600 hover:bg-parchment-800/70'
             }`}
           >
-            <span className="block font-fantasy text-sm">Ready-Made Adventures</span>
+            <span className="flex items-center justify-between gap-2">
+              <span className="block font-fantasy text-sm">Ready-Made Adventures</span>
+              <span className="rounded border border-primary/40 bg-surface-container px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-primary">
+                Instant
+              </span>
+            </span>
             <span className="mt-0.5 block text-xs text-parchment-400">
               Hand-crafted tales, playable right away
             </span>

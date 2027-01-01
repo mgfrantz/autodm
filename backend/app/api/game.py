@@ -545,10 +545,79 @@ def _tool_failure(action: dict) -> GameEvent | None:
     return None
 
 
+def _bootstrap_scene_encounter(
+    character: Character,
+    game_state: dict[str, Any],
+    scene_context: str,
+):
+    """Build a fresh unstarted Encounter + 5-ft BattleMap from scene context.
+
+    Called when the DM emits ``roll_initiative`` with no active encounter
+    loaded so combat, enemy HP, initiative, and the tactical battlemap start
+    automatically instead of being silently skipped.
+    """
+    from app.api.combat import (
+        _build_player_combat_stats,
+        _environment_from_state,
+        _skill_bonus_for_character,
+    )
+    from app.engine import battlemap as battlemap_mod
+    from app.engine.combat import Attack, Combatant, Encounter
+    from app.engine.encounters import pick_scene_enemies
+
+    encounter = Encounter()
+    player_attacks, player_ac = _build_player_combat_stats(character)
+    player_combatant = Combatant(
+        id="player",
+        name=character.name or "Player",
+        side="player",
+        max_hp=character.max_hp or 10,
+        current_hp=character.current_hp or character.max_hp or 10,
+        armor_class=player_ac,
+        initiative_bonus=ability_modifier(character.dexterity or 10),
+        speed=character.speed or 30,
+        strength=character.strength or 10,
+        dexterity=character.dexterity or 10,
+        athletics_bonus=_skill_bonus_for_character(character, "athletics"),
+        acrobatics_bonus=_skill_bonus_for_character(character, "acrobatics"),
+        attacks=player_attacks,
+        exhaustion=int(game_state.get("exhaustion", 0) or 0),
+    )
+    encounter.add_combatant(player_combatant)
+
+    enemies = pick_scene_enemies(scene_context, party_level=character.level or 1)
+    for idx, enemy_data in enumerate(enemies, start=1):
+        enemy_attacks = [Attack(**a) for a in enemy_data.get("attacks", [])]
+        encounter.add_combatant(
+            Combatant(
+                id=f"enemy_{idx}",
+                name=enemy_data["name"],
+                side="enemy",
+                max_hp=enemy_data["max_hp"],
+                current_hp=enemy_data.get("current_hp", enemy_data["max_hp"]),
+                armor_class=enemy_data["armor_class"],
+                initiative_bonus=enemy_data.get("initiative_bonus", 0),
+                speed=enemy_data.get("speed", 30),
+                attacks=enemy_attacks,
+                cr=enemy_data.get("cr", 0.0),
+                damage_modifiers=enemy_data.get("damage_modifiers", []),
+            )
+        )
+
+    encounter.set_environment(_environment_from_state(game_state))
+    encounter.battlemap = battlemap_mod.generate_battlemap(
+        game_state.get("location", "Battleground"),
+        encounter.environment,
+        encounter.combatants,
+    )
+    return encounter
+
+
 def _resolve_game_actions(
     game_actions: list[dict],
     game_state: dict[str, Any],
     character: "Character | None" = None,
+    scene_context: str = "",
 ) -> tuple[list[GameEvent], dict[str, Any]]:
     """Resolve DM-emitted game_actions into GameEvents via the engine.
 
@@ -585,12 +654,27 @@ def _resolve_game_actions(
     has_spell = bool(functions & {"cast_spell", _AOE_SPELL_ACTION})
     has_inventory = bool(functions.intersection(_INVENTORY_ACTIONS))
     encounter = None
+    auto_started_encounter = False
     if game_state.get("combat") and functions and game_state.get("in_combat", True):
         try:
             encounter = Encounter.from_dict(game_state["combat"])
         except Exception:
             logger.exception("Cannot resolve actions against corrupt combat state")
             return [], game_state
+    elif encounter is None and "roll_initiative" in functions and character is not None:
+        try:
+            encounter = _bootstrap_scene_encounter(character, game_state, scene_context)
+            auto_started_encounter = True
+            # Run opening strike(s) before roll_initiative so tool_budget does
+            # not reject the player's initiating spell/attack if an enemy wins
+            # initiative.
+            game_actions = [
+                *[a for a in game_actions if a["function"] != "roll_initiative"],
+                *[a for a in game_actions if a["function"] == "roll_initiative"],
+            ]
+        except Exception:
+            logger.exception("Failed to auto-bootstrap scene encounter")
+            encounter = None
 
     # Load spellbook if spell actions exist and a character is available
     spellbook = None
@@ -655,6 +739,15 @@ def _resolve_game_actions(
                 if not attacker_id or not target_id:
                     logger.warning("Skipping attack action: missing attacker_id or target_id")
                     continue
+                if auto_started_encounter and attacker_id == "player":
+                    existing_ids = {c.id for c in encounter.combatants}
+                    if target_id not in existing_ids:
+                        first_enemy = next(
+                            (c for c in encounter.combatants if c.side == "enemy" and c.is_alive),
+                            None,
+                        )
+                        if first_enemy is not None:
+                            target_id = first_enemy.id
                 events.append(dm_attack(
                     encounter=encounter,
                     attacker_id=attacker_id,
@@ -766,13 +859,30 @@ def _resolve_game_actions(
                         if c.id == target_id:
                             target_combatant = c
                             break
+                if (
+                    auto_started_encounter
+                    and encounter is not None
+                    and looked_up is not None
+                    and (
+                        looked_up.damage_dice_count > 0
+                        or looked_up.requires_attack_roll
+                        or looked_up.save_ability
+                    )
+                    and (not target_id or (target_id != "player" and target_combatant is None))
+                ):
+                    target_combatant = next(
+                        (c for c in encounter.combatants if c.side == "enemy" and c.is_alive),
+                        None,
+                    )
                     if target_combatant is not None:
-                        target_ac = target_combatant.armor_class
-                        target_name = target_combatant.name
-                        if save_ability:
-                            target_save_total = _combatant_save_total(
-                                target_combatant, save_ability
-                            )
+                        target_id = target_combatant.id
+                if target_combatant is not None:
+                    target_ac = target_combatant.armor_class
+                    target_name = target_combatant.name
+                    if save_ability:
+                        target_save_total = _combatant_save_total(
+                            target_combatant, save_ability
+                        )
 
                 if target_id and target_id != "player" and target_combatant is None:
                     raise ValueError("Spell target is not in the encounter")
@@ -1278,6 +1388,10 @@ def _resolve_game_actions(
 
     # Persist encounter back if it was loaded and mutated
     if encounter is not None:
+        if auto_started_encounter:
+            game_state["in_combat"] = any(
+                c.side == "enemy" and c.is_alive for c in encounter.combatants
+            )
         game_state["combat"] = encounter.to_dict()
 
     return events, game_state
@@ -1903,7 +2017,11 @@ End with 2-3 clear choices for the player.
         finally:
             db.close()
 
-        yield _sse({"type": "done", "action_suggestions": action_suggestions})
+        yield _sse({
+            "type": "done",
+            "action_suggestions": action_suggestions,
+            "active_quests": game_state.get("active_quests", []),
+        })
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
@@ -1984,7 +2102,12 @@ Boss: {_boss_for_dm(game_state)}
     routed = game_actions is not None
     if game_actions is None:
         narration, game_actions = await _dm_actionable_narrate(situation=user_prompt)
-    game_events, game_state = _resolve_game_actions(game_actions, game_state, character=character)
+    game_events, game_state = _resolve_game_actions(
+        game_actions,
+        game_state,
+        character=character,
+        scene_context=f"{recent_context}\n{action.action}",
+    )
     if routed or _format_check_results(game_events) or (game_actions and not game_events):
         narration = await _dm_narrate(situation=_resolved_prompt(user_prompt, game_actions, game_events))
 
@@ -2122,7 +2245,10 @@ Boss: {_boss_for_dm(game_state)}
             if game_actions is None:
                 game_actions = await _plan_game_actions(situation=planning_context)
             game_events, gs = _resolve_game_actions(
-                game_actions, gs, character=stored_character
+                game_actions,
+                gs,
+                character=stored_character,
+                scene_context=f"{recent_context}\n{action.action}",
             )
         except Exception as e:
             logger.error(f"Pre-narration game action resolution failed: {e}")
@@ -2243,7 +2369,28 @@ def resolve_check(game_id: int, check: CheckRequest, db: Session = Depends(get_d
         modifier=modifier,
         dc=check.dc,
     )
-    return event.to_dict()
+    payload = event.to_dict()
+    d = payload.get("data", {})
+    rolls = d.get("rolls") or []
+    mod = int(d.get("modifier", 0) or 0)
+    total = d.get("total", 0)
+    roll_part = f"{rolls[0]} {'+' if mod >= 0 else '-'} {abs(mod)} = {total}" if len(rolls) == 1 else str(total)
+    if d.get("dc") is not None:
+        outcome = "Success" if d.get("success") else "Failure"
+        summary = f"🎲 {event.label}: {roll_part} vs DC {d['dc']} → {outcome}"
+    else:
+        summary = f"🎲 {event.label}: {roll_part}"
+    # Persist into the story timeline without bumping save.updated_at so any
+    # concurrent complete_turn optimistic lock still succeeds.
+    prev_updated_at = save.updated_at
+    save.append_story({
+        "role": "system",
+        "content": summary,
+        "timestamp": utcnow().isoformat(),
+    })
+    save.updated_at = prev_updated_at
+    db.commit()
+    return payload
 
 
 def _save_is_orphaned(save: GameSave) -> bool:

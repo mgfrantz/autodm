@@ -258,6 +258,9 @@ def dm_roll_initiative(encounter: Encounter) -> GameEvent:
     # Update the encounter's turn order (for future turns)
     encounter.turn_order = sorted_combatants
     encounter.started = True
+    encounter.current_turn_index = 0
+    if encounter.round_number < 1:
+        encounter.round_number = 1
 
     return GameEvent.initiative(
         label="🎯 Initiative Order",

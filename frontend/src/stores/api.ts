@@ -154,6 +154,7 @@ export interface StreamEvent {
   message?: string;
   combat_active?: boolean;
   action_suggestions?: string[];
+  active_quests?: string[];
   skill_check_resolution?: SkillCheckResolution;
   game_events?: GameEvent[];
   /** Present on 'game_event' SSE events — the individual game event payload. */
@@ -261,13 +262,16 @@ async function consumeSSEStream(
 export async function streamStartAdventure(
   gameId: number,
   onChunk: (text: string) => void,
-  onDone: (actionSuggestions: string[]) => void | Promise<void>,
+  onDone: (actionSuggestions: string[], activeQuests?: string[]) => void | Promise<void>,
   signal?: AbortSignal,
 ): Promise<void> {
   await consumeSSEStream(`/api/game/${gameId}/start/stream`, {}, (event) => {
     if (event.type === 'chunk' && event.content !== undefined) {
       onChunk(event.content);
     } else if (event.type === 'done') {
+      if (Array.isArray(event.active_quests)) {
+        return onDone(event.action_suggestions ?? [], event.active_quests);
+      }
       return onDone(event.action_suggestions ?? []);
     }
   }, signal);

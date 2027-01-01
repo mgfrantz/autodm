@@ -361,4 +361,24 @@ describe('WorldGeneration', () => {
     expect(await screen.findByText('Selected')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Forge World & Begin Adventure/i })).toBeEnabled()
   })
+
+  it('collapses starter recruiter when a hero is preselected and filters duplicates', async () => {
+    vi.mocked(listCharacters).mockResolvedValue([
+      makeCharacter({ id: 1, name: 'Torin Ironshield', race: 'Dwarf', char_class: 'Fighter', level: 1 }),
+    ])
+    vi.mocked(listStarterCharacters).mockResolvedValue([
+      makeStarter(),
+      makeStarter({ id: 'lyra-starweaver', name: 'Lyra Starweaver', race: 'Elf', char_class: 'Wizard' }),
+    ])
+
+    renderWorld(1)
+
+    const toggle = await screen.findByRole('button', { name: /\+ Recruit a starter hero/i })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Recruit & Select Lyra Starweaver' })).not.toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Recruit & Select Lyra Starweaver' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Recruit & Select Torin Ironshield' })).not.toBeInTheDocument()
+  })
 })

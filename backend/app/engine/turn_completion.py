@@ -67,5 +67,5 @@ def _result(state, act):
         "turn_id": state["_turn"]["id"],
         "action_suggestions": state["_turn"]["suggestions"],
         "current_act": act,
-        "updates": {k: state[k] for k in ("quest_log", "world_state") if k in state},
+        "updates": {k: state[k] for k in ("quest_log", "world_state", "active_quests") if k in state},
     }

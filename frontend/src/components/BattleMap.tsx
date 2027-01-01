@@ -255,9 +255,9 @@ export default function BattleMap({
 
       {/* Interactive 5-ft Grid Stage */}
       {!collapsed && (
-        <div className="relative overflow-x-auto">
+        <div className="relative overflow-x-auto bg-surface-lowest">
           <div
-            className={`relative w-full min-w-[540px] ${themeBg}`}
+            className={`relative w-full min-w-[540px] max-w-[720px] mx-auto ${themeBg}`}
             style={{ aspectRatio: `${map.width} / ${map.height}` }}
             onMouseLeave={() => setHoveredKey(null)}
           >
