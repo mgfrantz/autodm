@@ -188,6 +188,7 @@ export interface Combatant {
   dexterity?: number;
   athletics_bonus?: number | null;
   acrobatics_bonus?: number | null;
+  spent_actions?: string[];
   dodging?: boolean;
   disengaging?: boolean;
   bonus_movement?: number;
@@ -541,6 +542,27 @@ export interface CastSpellResult {
   made_save: boolean | null;
   rolled_attack: number | null;
   damage_type: string;
+}
+
+export interface CombatCastSpellPayload {
+  spell_id: string;
+  slot_level?: number;
+  target_id?: string;
+}
+
+export interface CombatCastSpellResult extends CastSpellResult {
+  target_id: string | null;
+  target_name: string | null;
+  target_remaining_hp: number | null;
+  target_max_hp: number | null;
+  story_entry: string;
+}
+
+export interface CombatCastSpellResponse {
+  result: CombatCastSpellResult;
+  encounter: Encounter;
+  combat_active: boolean;
+  winner: 'player' | 'enemy' | null;
 }
 
 export interface SpellRegistryResponse {

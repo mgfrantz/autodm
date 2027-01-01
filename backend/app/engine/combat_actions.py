@@ -804,7 +804,15 @@ def perform_action(
             description=attack_result.description,
         )
     elif action == "off-hand-attack":
-        weapon = next((a for a in combatant.attacks if not a.ranged), None)
+        from app.engine.equipment import get_weapon_profile
+
+        weapon = (
+            next(
+                (a for a in combatant.attacks if not a.ranged and get_weapon_profile(a.name).light),
+                None,
+            )
+            or next((a for a in combatant.attacks if not a.ranged), None)
+        )
         if weapon is None:
             result = ActionResult(
                 action="off-hand-attack",

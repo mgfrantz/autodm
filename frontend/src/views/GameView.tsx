@@ -9,6 +9,7 @@ import SkillCheckResolutionCard from '../components/SkillCheckResolutionCard'
 import GameEventRenderer from '../components/GameEventRenderer'
 import MarkdownProse from '../components/MarkdownProse'
 import { shouldCollapse } from '../utils/gameEvents'
+import { attacksPerAction, formatAttackDamage, visibleAttacks } from '../utils/attacks'
 import BattleMap from '../components/BattleMap'
 import DiceTray from '../components/DiceTray'
 import ThemeToggle from '../components/ThemeToggle'
@@ -169,6 +170,7 @@ export default function GameView() {
   const [showVoice, setShowVoice] = useState(false)
   const [showLegendary, setShowLegendary] = useState(false)
   const [showQuests, setShowQuests] = useState(false)
+  const [selectedBattleEnemyId, setSelectedBattleEnemyId] = useState<string | null>(null)
   const [equipmentStats, setEquipmentStats] = useState<EquipmentCombatStats | null>(null)
   const [featStatus, setFeatStatus] = useState<CharacterFeatsResponse | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -782,6 +784,53 @@ export default function GameView() {
     setSaveBusy(false)
   }
 
+  const isSpellcaster = Boolean(
+    gameState?.character?.char_class &&
+    ['wizard', 'sorcerer', 'warlock', 'cleric', 'druid', 'bard', 'paladin', 'ranger'].includes(
+      gameState.character.char_class.toLowerCase(),
+    ),
+  )
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (showActions) return // CombatActionsPanel handles its own Escape
+      if (showSpells) { setShowSpells(false); return }
+      if (showMap && !mapLoading) { setShowMap(false); return }
+      if (showSaves && !saveBusy) { setShowSaves(false); return }
+      if (showRest && !restBusy) { setShowRest(false); return }
+      if (showSkills) { setShowSkills(false); return }
+      if (showShop) { setShowShop(false); return }
+      if (showInventory) { setShowInventory(false); return }
+      if (showBackground) { setShowBackground(false); return }
+      if (showAlignment) { setShowAlignment(false); return }
+      if (showLanguages) { setShowLanguages(false); return }
+      if (showEnvironment) { setShowEnvironment(false); return }
+      if (showFeats) { setShowFeats(false); return }
+      if (showSubclass) { setShowSubclass(false); return }
+      if (showExhaustion) { setShowExhaustion(false); return }
+      if (showSurvival) { setShowSurvival(false); return }
+      if (showSavingThrows) { setShowSavingThrows(false); return }
+      if (showTraps) { setShowTraps(false); return }
+      if (showSocial) { setShowSocial(false); return }
+      if (showDowntime) { setShowDowntime(false); return }
+      if (showMounts) { setShowMounts(false); return }
+      if (showImages) { setShowImages(false); return }
+      if (showVoice) { setShowVoice(false); return }
+      if (showLegendary) { setShowLegendary(false); return }
+      if (showQuests) { setShowQuests(false); return }
+      if (sidebarOpen) { setSidebarOpen(false); return }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    showActions, showSpells, showMap, mapLoading, showSaves, saveBusy, showRest, restBusy,
+    showSkills, showShop, showInventory, showBackground, showAlignment, showLanguages,
+    showEnvironment, showFeats, showSubclass, showExhaustion, showSurvival,
+    showSavingThrows, showTraps, showSocial, showDowntime, showMounts, showImages,
+    showVoice, showLegendary, showQuests, sidebarOpen,
+  ])
+
   const handleOpenRest = async () => {
     setShowRest(true)
     setRestResult(null)
@@ -1081,9 +1130,13 @@ export default function GameView() {
                 roundNumber={combatState.round || combatState.encounter.round_number || 1}
                 isPlayerTurn={isPlayerTurn}
                 busy={combatBusy}
+                maxAttacks={attacksPerAction(gameState.character.char_class, gameState.character.level)}
+                selectedEnemyId={selectedBattleEnemyId}
+                onSelectEnemy={setSelectedBattleEnemyId}
                 onMove={handleMove}
                 onAttack={handleAttack}
                 onOpenActions={() => setShowActions(true)}
+                onOpenSpells={isSpellcaster ? () => setShowSpells(true) : undefined}
                 onNextTurn={handleNextTurn}
                 onResolveEnemyTurn={handleResolveEnemyTurn}
               />
@@ -1484,32 +1537,22 @@ export default function GameView() {
                   )}
 
                   {/* Quick Weapon Summary */}
-                  {equipmentStats && equipmentStats.attacks.length > 0 && (() => {
-                    const hasWeapon = equipmentStats.attacks.some((atk) => atk.name !== 'Unarmed Strike')
-                    const visibleAttacks = hasWeapon
-                      ? equipmentStats.attacks.filter(
-                          (atk) => !(atk.name === 'Unarmed Strike' && atk.damage_dice_count === 0),
-                        )
-                      : equipmentStats.attacks
-                    return (
-                      <div className="mt-3 pt-2.5 border-t border-outline-variant space-y-1">
-                        <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">Attacks</span>
-                        {visibleAttacks.map((atk, i) => (
-                          <div key={i} className="flex justify-between text-xs text-on-surface">
-                            <span className="flex items-center gap-1">
-                              <Icon name={atk.ranged ? 'bow' : 'sword'} size={12} className="text-secondary" />
-                              {atk.name}
-                            </span>
-                            <span className="font-mono font-semibold tabular-nums text-on-surface-variant">
-                              +{atk.attack_bonus} · {atk.damage_dice_count > 0
-                                ? `${atk.damage_dice_count}d${atk.damage_dice_sides}${atk.damage_bonus >= 0 ? '+' : ''}${atk.damage_bonus}`
-                                : `${Math.max(1, atk.damage_bonus)} dmg`}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )
-                  })()}
+                  {equipmentStats && visibleAttacks(equipmentStats.attacks).length > 0 && (
+                    <div className="mt-3 pt-2.5 border-t border-outline-variant space-y-1">
+                      <span className="text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">Attacks</span>
+                      {visibleAttacks(equipmentStats.attacks).map((atk, i) => (
+                        <div key={i} className="flex justify-between text-xs text-on-surface">
+                          <span className="flex items-center gap-1">
+                            <Icon name={atk.ranged ? 'bow' : 'sword'} size={12} className="text-secondary" />
+                            {atk.name}
+                          </span>
+                          <span className="font-mono font-semibold tabular-nums text-on-surface-variant">
+                            +{atk.attack_bonus} · {atk.damage_dice_count > 0 ? formatAttackDamage(atk) : `${formatAttackDamage(atk)} dmg`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Combat Tracker */}
@@ -1631,6 +1674,8 @@ export default function GameView() {
           onClick={() => !mapLoading && setShowMap(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-2xl w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1668,6 +1713,8 @@ export default function GameView() {
           onClick={() => !saveBusy && setShowSaves(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1752,6 +1799,8 @@ export default function GameView() {
           onClick={() => !restBusy && setShowRest(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-md w-full animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1834,6 +1883,8 @@ export default function GameView() {
           onClick={() => setShowSkills(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1861,6 +1912,8 @@ export default function GameView() {
           onClick={() => setShowSavingThrows(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1931,6 +1984,8 @@ export default function GameView() {
           onClick={() => setShowAlignment(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1965,6 +2020,8 @@ export default function GameView() {
           onClick={() => setShowLanguages(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1999,6 +2056,8 @@ export default function GameView() {
           onClick={() => setShowEnvironment(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2033,6 +2092,8 @@ export default function GameView() {
           onClick={() => setShowShop(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2099,6 +2160,8 @@ export default function GameView() {
           onClick={() => setShowSpells(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-2xl w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2116,6 +2179,35 @@ export default function GameView() {
               <SpellsPanel
                 characterId={gameState.character.id}
                 activeConditions={gameState.game_state.conditions}
+                combatContext={
+                  inCombat && combatState?.encounter
+                    ? {
+                        gameId: gid,
+                        enemies: combatState.encounter.combatants.filter((c) => c.side === 'enemy'),
+                        defaultTargetId: selectedBattleEnemyId,
+                        spentActions:
+                          combatState.encounter.combatants.find((c) => c.id === 'player')?.spent_actions ?? [],
+                        onCombatCast: (res) => {
+                          addToStory({
+                            role: 'system',
+                            content: res.result.story_entry,
+                            timestamp: new Date().toISOString(),
+                          })
+                          syncCombatFromEncounter(res.encounter, res.combat_active, res.winner)
+                          if (!res.combat_active && res.winner) {
+                            addToStory({
+                              role: 'system',
+                              content:
+                                res.winner === 'player'
+                                  ? 'Victory! You have defeated all enemies!'
+                                  : 'You have been defeated...',
+                              timestamp: new Date().toISOString(),
+                            })
+                          }
+                        },
+                      }
+                    : undefined
+                }
                 onChanged={async () => {
                   // Casting consumes slots / heals / damages — refresh game state.
                   const state = await getGameState(gameState.game_id)
@@ -2133,6 +2225,8 @@ export default function GameView() {
           onClick={() => setShowFeats(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-2xl w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2171,6 +2265,8 @@ export default function GameView() {
           onClick={() => setShowSubclass(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-2xl w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2204,6 +2300,8 @@ export default function GameView() {
           onClick={() => setShowExhaustion(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2241,6 +2339,8 @@ export default function GameView() {
           onClick={() => setShowSurvival(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2278,6 +2378,8 @@ export default function GameView() {
           onClick={() => setShowTraps(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2315,6 +2417,8 @@ export default function GameView() {
           onClick={() => setShowSocial(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2349,6 +2453,8 @@ export default function GameView() {
           onClick={() => setShowDowntime(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2384,6 +2490,8 @@ export default function GameView() {
           onClick={() => setShowMounts(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2421,6 +2529,8 @@ export default function GameView() {
           onClick={() => setShowImages(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2457,6 +2567,8 @@ export default function GameView() {
           onClick={() => setShowVoice(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2491,6 +2603,8 @@ export default function GameView() {
           onClick={() => setShowLegendary(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2526,6 +2640,8 @@ export default function GameView() {
           onClick={() => setShowQuests(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="panel max-w-lg w-full max-h-[90vh] overflow-y-auto animate-scale-in"
             onClick={(e) => e.stopPropagation()}
           >

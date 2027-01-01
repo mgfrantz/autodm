@@ -152,4 +152,84 @@ describe('BattleMap', () => {
     fireEvent.click(screen.getByRole('button', { name: /Resolve Goblin's Turn/i }))
     expect(onResolve).toHaveBeenCalledTimes(1)
   })
+
+  it('uses compact numbered enemy labels, filters fallback unarmed strike, respects spent actions, and opens spells', () => {
+    const onOpenSpells = vi.fn()
+    const enc = makeEncounter({
+      combatants: [
+        {
+          id: 'player',
+          name: 'Lyra Starweaver',
+          side: 'player',
+          max_hp: 8,
+          current_hp: 8,
+          armor_class: 11,
+          initiative: 9,
+          initiative_bonus: 1,
+          speed: 30,
+          conditions: [],
+          spent_actions: ['attack', 'action'],
+          x: 2,
+          y: 2,
+          attacks: [
+            { name: 'Quarterstaff', attack_bonus: 1, damage_dice_count: 1, damage_dice_sides: 6, damage_bonus: -1, damage_type: 'bludgeoning' },
+            { name: 'Unarmed Strike', attack_bonus: 1, damage_dice_count: 0, damage_dice_sides: 1, damage_bonus: 0, damage_type: 'bludgeoning' },
+          ],
+        },
+        {
+          id: 'enemy_1',
+          name: 'Goblin 1',
+          side: 'enemy',
+          max_hp: 7,
+          current_hp: 5,
+          armor_class: 15,
+          initiative: 20,
+          initiative_bonus: 0,
+          speed: 30,
+          conditions: [],
+          x: 3,
+          y: 2,
+          attacks: [],
+        },
+        {
+          id: 'enemy_2',
+          name: 'Goblin 2',
+          side: 'enemy',
+          max_hp: 7,
+          current_hp: 7,
+          armor_class: 15,
+          initiative: 20,
+          initiative_bonus: 0,
+          speed: 30,
+          conditions: [],
+          x: 4,
+          y: 2,
+          attacks: [],
+        },
+      ],
+      turn_order_ids: ['enemy_1', 'enemy_2', 'player'],
+    })
+    render(
+      <BattleMap
+        encounter={enc}
+        currentTurnId="player"
+        roundNumber={1}
+        isPlayerTurn
+        onMove={vi.fn()}
+        onAttack={vi.fn()}
+        onOpenActions={vi.fn()}
+        onOpenSpells={onOpenSpells}
+        onNextTurn={vi.fn()}
+        onResolveEnemyTurn={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('G1 · 5')).toBeInTheDocument()
+    expect(screen.getByText('G2 · 7')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Unarmed Strike/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Quarterstaff/i })).toBeDisabled()
+    expect(screen.getByText('Action used')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Spells/i }))
+    expect(onOpenSpells).toHaveBeenCalledTimes(1)
+  })
 })

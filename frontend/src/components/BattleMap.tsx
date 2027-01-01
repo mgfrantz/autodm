@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import Icon, { InlineIcon } from './Icon'
 import type { Attack, BattleMapTile, Encounter } from '../types'
+import { visibleAttacks } from '../utils/attacks'
 import {
   attackRangeFt,
   computeReachableTiles,
@@ -20,9 +21,13 @@ interface BattleMapProps {
   roundNumber: number
   isPlayerTurn: boolean
   busy?: boolean
+  maxAttacks?: number
+  selectedEnemyId?: string | null
+  onSelectEnemy?: (enemyId: string) => void
   onMove: (toX: number, toY: number) => void
   onAttack: (attackerId: string, targetId: string, attack: Attack, enforceRange: boolean) => void
   onOpenActions: () => void
+  onOpenSpells?: () => void
   onNextTurn: () => void
   onResolveEnemyTurn: () => void
 }
@@ -60,6 +65,14 @@ function initials(name: string): string {
     .join('')
 }
 
+function compactTokenLabel(name: string, hp: number): string {
+  const numbered = name.match(/^(\S+)(?:.*\s(\d+))$/)
+  if (numbered) {
+    return `${numbered[1][0].toUpperCase()}${numbered[2]} · ${hp}`
+  }
+  return `${name.split(/\s+/)[0].slice(0, 6)} · ${hp}`
+}
+
 function hpBarTone(current: number, max: number): string {
   const pct = max > 0 ? (current / max) * 100 : 0
   if (pct > 50) return 'bg-success'
@@ -73,16 +86,25 @@ export default function BattleMap({
   roundNumber,
   isPlayerTurn,
   busy = false,
+  maxAttacks = 1,
+  selectedEnemyId: controlledEnemyId,
+  onSelectEnemy,
   onMove,
   onAttack,
   onOpenActions,
+  onOpenSpells,
   onNextTurn,
   onResolveEnemyTurn,
 }: BattleMapProps) {
   const [showGrid, setShowGrid] = useState(true)
   const [collapsed, setCollapsed] = useState(false)
   const [hoveredKey, setHoveredKey] = useState<string | null>(null)
-  const [selectedEnemyId, setSelectedEnemyId] = useState<string | null>(null)
+  const [internalEnemyId, setInternalEnemyId] = useState<string | null>(null)
+  const selectedEnemyId = controlledEnemyId !== undefined ? controlledEnemyId : internalEnemyId
+  const setSelectedEnemyId = (id: string) => {
+    setInternalEnemyId(id)
+    onSelectEnemy?.(id)
+  }
 
   const { map, tokens, hasServerPositions } = useMemo(
     () => resolveBattleMapView(encounter.battlemap, encounter.combatants),
@@ -426,7 +448,10 @@ export default function BattleMap({
                   }}
                   style={{ left: `${leftPct}%`, top: `${topPct}%` }}
                   aria-label={`${c.name} token, HP ${c.current_hp} of ${c.max_hp}${isCurrent ? ', active turn' : ''}${down ? ', defeated' : ''}`}
-                  className={`absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 transition-transform duration-state-change ease-state-change focus-visible:outline-none ${
+                  title={`${c.name} — HP ${c.current_hp}/${c.max_hp}`}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 transition-transform duration-state-change ease-state-change focus-visible:outline-none ${
+                    isCurrent ? 'z-30' : isSelected ? 'z-[25]' : 'z-20'
+                  } hover:z-40 ${
                     down ? 'opacity-35 grayscale cursor-default' : isEnemy ? 'hover:scale-105 cursor-pointer' : 'cursor-default'
                   }`}
                 >
@@ -436,7 +461,7 @@ export default function BattleMap({
                     {initials(c.name)}
                   </div>
                   <div
-                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold tabular-nums leading-none whitespace-nowrap border ${
+                    className={`max-w-[54px] sm:max-w-[64px] truncate px-1 py-0.5 rounded font-mono text-[9px] sm:text-[10px] font-semibold tabular-nums leading-none whitespace-nowrap border ${
                       isCurrent
                         ? 'bg-primary text-on-primary border-primary'
                         : isEnemy
@@ -444,7 +469,7 @@ export default function BattleMap({
                         : 'bg-surface-lowest text-on-surface border-outline-variant'
                     }`}
                   >
-                    {c.name.split(' ')[0]} · {c.current_hp}
+                    {compactTokenLabel(c.name, c.current_hp)}
                   </div>
                   <div className="w-10 h-1 rounded-full bg-surface-lowest/90 overflow-hidden border border-on-surface/15">
                     <div
@@ -484,27 +509,67 @@ export default function BattleMap({
               {targetInCover && ' · Half Cover (+2 AC)'}
             </span>
           )}
+
+          {isPlayerTurn && player && (() => {
+            const spent = player.spent_actions ?? []
+            const actionSpent = spent.includes('action')
+            const attacksUsed = spent.filter((s) => s === 'attack').length
+            const remainingAttacks = actionSpent ? Math.max(0, maxAttacks - attacksUsed) : maxAttacks
+            const actionAvailable = !actionSpent || (attacksUsed > 0 && remainingAttacks > 0)
+            const bonusSpent = spent.includes('bonus')
+            return (
+              <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums" aria-label="Turn economy">
+                <span
+                  className={`rounded border px-1.5 py-0.5 ${
+                    actionAvailable
+                      ? 'border-primary/40 bg-primary/10 text-primary'
+                      : 'border-outline-variant bg-surface-container text-on-surface-variant line-through opacity-70'
+                  }`}
+                >
+                  Action{actionAvailable ? (attacksUsed > 0 && maxAttacks > 1 ? ` (${remainingAttacks} atk)` : '') : ' used'}
+                </span>
+                <span
+                  className={`rounded border px-1.5 py-0.5 ${
+                    !bonusSpent
+                      ? 'border-tertiary/40 bg-tertiary/10 text-tertiary'
+                      : 'border-outline-variant bg-surface-container text-on-surface-variant line-through opacity-70'
+                  }`}
+                >
+                  Bonus{bonusSpent ? ' used' : ''}
+                </span>
+              </div>
+            )
+          })()}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isPlayerTurn && player && selectedEnemy && (
+          {isPlayerTurn && player && selectedEnemy && (() => {
+            const spent = player.spent_actions ?? []
+            const actionSpent = spent.includes('action')
+            const attacksUsed = spent.filter((s) => s === 'attack').length
+            const canAttackAction = !actionSpent || (attacksUsed > 0 && attacksUsed < maxAttacks)
+            const dockAttacks = visibleAttacks(player.attacks).slice(0, 3)
+            return (
             <>
-              {player.attacks.slice(0, 3).map((atk) => {
+              {dockAttacks.map((atk) => {
                 const range = attackRangeFt(atk)
                 const outOfRange = hasServerPositions && targetDist != null && targetDist > range
+                const disabled = busy || outOfRange || !canAttackAction
                 return (
                   <button
                     key={atk.name}
                     type="button"
-                    disabled={busy || outOfRange}
+                    disabled={disabled}
                     title={
-                      outOfRange
+                      !canAttackAction
+                        ? 'Action already used this turn — click End Turn'
+                        : outOfRange
                         ? `${selectedEnemy.name} is ${targetDist} ft away (${atk.name} range ${range} ft) — move closer`
                         : `Attack ${selectedEnemy.name} with ${atk.name} (range ${range} ft)`
                     }
                     onClick={() => onAttack(player.id, selectedEnemy.id, atk, hasServerPositions)}
                     className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs font-bold transition-colors duration-state-change ${
-                      outOfRange
+                      disabled
                         ? 'border-outline-variant bg-surface-container text-on-surface-variant opacity-60 cursor-not-allowed'
                         : 'border-secondary bg-secondary text-on-secondary hover:opacity-90'
                     }`}
@@ -517,6 +582,17 @@ export default function BattleMap({
                   </button>
                 )
               })}
+              {onOpenSpells && (
+                <button
+                  type="button"
+                  className="btn-secondary text-xs px-3 py-1.5"
+                  onClick={onOpenSpells}
+                  disabled={busy}
+                  title="Open Spellbook to cast a spell"
+                >
+                  <InlineIcon name="wand" /> Spells
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-primary text-xs px-3 py-1.5"
@@ -535,7 +611,8 @@ export default function BattleMap({
                 End Turn
               </button>
             </>
-          )}
+            )
+          })()}
 
           {!isPlayerTurn && currentTurnCombatant?.side === 'enemy' && (
             <>

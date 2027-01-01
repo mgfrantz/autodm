@@ -13,6 +13,7 @@ import type {
   SkillsResponse,
 } from '../types'
 import Icon from './Icon'
+import { visibleAttacks, formatAttackDamage } from '../utils/attacks'
 import InventoryPanel from './InventoryPanel'
 
 interface CharacterSheetWorkspaceProps {
@@ -328,20 +329,16 @@ export default function CharacterSheetWorkspace({
                   AC {equipmentStats.armor_class}
                 </span>
               </header>
-              {equipmentStats.attacks.length > 0 ? (
+              {visibleAttacks(equipmentStats.attacks).length > 0 ? (
                 <div className="divide-y divide-outline-variant/60">
-                  {equipmentStats.attacks.map((atk, idx) => (
+                  {visibleAttacks(equipmentStats.attacks).map((atk, idx) => (
                     <div key={`${atk.name}-${idx}`} className="flex items-center justify-between py-2 text-sm">
                       <span className="flex items-center gap-2 text-on-surface font-medium">
                         <Icon name={atk.ranged ? 'bow' : 'sword'} size={15} className="text-secondary" />
                         {atk.name}
                       </span>
                       <span className="font-mono text-xs font-semibold tabular-nums text-on-surface-variant">
-                        {fmtMod(atk.attack_bonus)} ·{' '}
-                        {atk.damage_dice_count > 0
-                          ? `${atk.damage_dice_count}d${atk.damage_dice_sides}${atk.damage_bonus >= 0 ? '+' : ''}${atk.damage_bonus}`
-                          : atk.damage_bonus}{' '}
-                        {atk.damage_type}
+                        {fmtMod(atk.attack_bonus)} · {formatAttackDamage(atk)} {atk.damage_type}
                       </span>
                     </div>
                   ))}

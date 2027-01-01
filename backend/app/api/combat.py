@@ -16,9 +16,16 @@ from app.engine.combat import Encounter, Combatant, Attack, AttackResult
 from app.engine import battlemap as battlemap_mod
 from app.engine import conditions as conditions_mod
 from app.engine import environment as environment_mod
-from app.engine.dice import ability_modifier, proficiency_bonus
+from app.engine.dice import ability_modifier, proficiency_bonus, roll_d20
 from app.engine.leveling import apply_xp
 from app.engine.skills import calculate_skill_modifier
+from app.engine.spells import Spellbook, get_spell
+from app.engine.tool_budget import (
+    attacks_per_action,
+    check_attack_budget,
+    spend_attack,
+    spell_action_cost,
+)
 
 router = APIRouter()
 
@@ -63,6 +70,14 @@ class MoveRequest(BaseModel):
 class ConditionRequest(BaseModel):
     """Request to apply or remove a condition on a combatant."""
     condition: str
+    duration: int | None = None
+
+
+class CombatCastSpellRequest(BaseModel):
+    """Request to cast a spell during active combat."""
+    spell_id: str
+    slot_level: int | None = None
+    target_id: str | None = None
     duration: int | None = None  # rounds; None = permanent until removed
 
 
@@ -284,6 +299,17 @@ def make_attack(game_id: int, request: AttackRequest, db: Session = Depends(get_
     if not attack:
         raise HTTPException(status_code=400, detail=f"Attack '{request.attack_name}' not found")
 
+    # Enforce per-turn action economy (respecting 5e Extra Attack for players).
+    max_attacks = (
+        attacks_per_action(save.character.char_class, save.character.level)
+        if attacker.id == "player"
+        else 1
+    )
+    try:
+        check_attack_budget(attacker, max_attacks)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
     # Resolve the attack (enforce range + half cover when requested by the map UI)
     try:
         result = encounter.resolve_attack(
@@ -298,6 +324,9 @@ def make_attack(game_id: int, request: AttackRequest, db: Session = Depends(get_
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
+    # Debit the attack only after range/target checks succeeded.
+    spend_attack(attacker)
+
     # Save updated encounter
     game_state["combat"] = encounter.to_dict()
 
@@ -306,34 +335,7 @@ def make_attack(game_id: int, request: AttackRequest, db: Session = Depends(get_
     if target.id == "player":
         save.character.current_hp = target.current_hp
     elif attacker.id == "player" and not target.is_alive:
-        # Grant XP for the kill (simplified: 50 XP per enemy) and auto-level.
-        xp_award = 50
-        char = save.character
-        con_mod = ability_modifier(char.constitution)
-        levelup = apply_xp(
-            char_class=char.char_class,
-            level=char.level,
-            xp_before=char.xp or 0,
-            xp_after=(char.xp or 0) + xp_award,
-            con_mod=con_mod,
-            asi_used=char.asi_used or 0,
-        )
-        char.xp = levelup.xp
-        # Keep the game-save XP mirrored for backward compatibility.
-        save.xp = (save.xp or 0) + xp_award
-        if levelup.leveled_up:
-            char.level = levelup.to_level
-            if levelup.hp_gained:
-                char.max_hp = (char.max_hp or 0) + levelup.hp_gained
-                char.current_hp = (char.current_hp or 0) + levelup.hp_gained
-                # Reflect the HP increase on the in-combat player combatant too.
-                attacker.max_hp = char.max_hp
-                attacker.current_hp = char.current_hp
-        # Roll individual treasure loot for the slain enemy (CR-driven) and
-        # stage it as pending loot for the player to collect after combat.
-        loot_drop = _roll_kill_loot(target)
-        if loot_drop is not None:
-            _stage_pending_loot(game_state, loot_drop)
+        loot_drop = _handle_enemy_killed(save, game_state, attacker, target)
 
     save.game_state = json.dumps(game_state)
     save.updated_at = utcnow()
@@ -356,6 +358,237 @@ def make_attack(game_id: int, request: AttackRequest, db: Session = Depends(get_
         "winner": encounter.winner if not encounter.is_active else None,
     }
     # Surface any loot dropped by the kill so the UI can celebrate it.
+    if loot_drop is not None and not loot_drop.is_empty:
+        response["loot"] = loot_drop.to_dict()
+    return response
+
+
+_ABILITY_FIELD = {
+    "str": "strength",
+    "dex": "dexterity",
+    "con": "constitution",
+    "int": "intelligence",
+    "wis": "wisdom",
+    "cha": "charisma",
+}
+
+
+def _handle_enemy_killed(save: GameSave, game_state: dict, attacker: Combatant, target: Combatant):
+    """Award kill XP, apply auto-leveling, and stage CR-based loot."""
+    xp_award = 50
+    char = save.character
+    con_mod = ability_modifier(char.constitution)
+    levelup = apply_xp(
+        char_class=char.char_class,
+        level=char.level,
+        xp_before=char.xp or 0,
+        xp_after=(char.xp or 0) + xp_award,
+        con_mod=con_mod,
+        asi_used=char.asi_used or 0,
+    )
+    char.xp = levelup.xp
+    save.xp = (save.xp or 0) + xp_award
+    if levelup.leveled_up:
+        char.level = levelup.to_level
+        if levelup.hp_gained:
+            char.max_hp = (char.max_hp or 0) + levelup.hp_gained
+            char.current_hp = (char.current_hp or 0) + levelup.hp_gained
+            attacker.max_hp = char.max_hp
+            attacker.current_hp = char.current_hp
+    loot_drop = _roll_kill_loot(target)
+    if loot_drop is not None:
+        _stage_pending_loot(game_state, loot_drop)
+    return loot_drop
+
+
+@router.post("/{game_id}/combat/cast-spell")
+def cast_spell_in_combat(
+    game_id: int,
+    request: CombatCastSpellRequest,
+    db: Session = Depends(get_db),
+):
+    """Cast a spell against the active combat encounter and log the result."""
+    save = db.query(GameSave).filter(GameSave.id == game_id).first()
+    if not save:
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    game_state, encounter = _load_active_encounter(save)
+    encounter.set_environment(_environment_from_state(game_state))
+
+    player = next((c for c in encounter.combatants if c.id == "player"), None)
+    if player is None or not player.is_alive:
+        raise HTTPException(status_code=400, detail="No living player combatant in encounter")
+
+    spell = get_spell(request.spell_id)
+    if spell is None:
+        raise HTTPException(status_code=400, detail=f"Unknown spell: {request.spell_id}")
+
+    cost = spell_action_cost(spell.casting_time)
+    if not cost:
+        raise HTTPException(status_code=400, detail=f"{spell.name} cannot be cast in one turn.")
+    if cost in player.spent_actions:
+        label = {"action": "action", "bonus": "bonus action", "reaction": "reaction"}[cost]
+        raise HTTPException(status_code=400, detail=f"You have already used your {label} this turn.")
+
+    # Resolve target before consuming slots so bad targets never waste resources.
+    target: Combatant | None = None
+    if spell.deals_damage:
+        if request.target_id:
+            target = next((c for c in encounter.combatants if c.id == request.target_id), None)
+            if target is None:
+                raise HTTPException(status_code=404, detail=f"Target {request.target_id} not found")
+            if not target.is_alive:
+                raise HTTPException(status_code=400, detail=f"{target.name} is already defeated.")
+        else:
+            target = next((c for c in encounter.combatants if c.side == "enemy" and c.is_alive), None)
+            if target is None:
+                raise HTTPException(status_code=400, detail="No living enemy target remains.")
+    else:
+        if request.target_id:
+            target = next((c for c in encounter.combatants if c.id == request.target_id), None)
+            if target is None:
+                raise HTTPException(status_code=404, detail=f"Target {request.target_id} not found")
+        else:
+            target = player
+
+    char = save.character
+    try:
+        raw_sb = json.loads(char.spells) if char.spells else {}
+    except (json.JSONDecodeError, TypeError):
+        raw_sb = {}
+    if not raw_sb.get("char_class"):
+        raw_sb["char_class"] = char.char_class
+    spellbook = Spellbook.from_dict(raw_sb)
+
+    ability_field = _ABILITY_FIELD.get(spellbook.casting_ability or "", "intelligence")
+    casting_mod = ability_modifier(getattr(char, ability_field, 10) or 10)
+
+    target_ac = None
+    if spell.requires_attack_roll and target is not None:
+        target_ac = target.armor_class
+        if (
+            encounter.battlemap is not None
+            and target.x is not None
+            and target.y is not None
+            and battlemap_mod.has_half_cover(encounter.battlemap, target.x, target.y)
+        ):
+            target_ac += 2
+
+    target_save_total = None
+    if spell.save_ability and target is not None:
+        save_attr = _ABILITY_FIELD.get(spell.save_ability.lower(), "")
+        save_score = getattr(target, save_attr, 10) if save_attr else 10
+        target_save_total = roll_d20(ability_modifier(save_score)).total
+
+    outcome = spellbook.cast(
+        spell_id=spell.id,
+        slot_level=request.slot_level,
+        caster_mod=casting_mod,
+        target_ac=target_ac,
+        target_save_total=target_save_total,
+        active_conditions=player.conditions,
+    )
+    if not outcome.success:
+        raise HTTPException(status_code=400, detail=outcome.message)
+
+    effect = outcome.effect
+    loot_drop = None
+    dmg = effect.damage if effect else 0
+    heal = effect.healing if effect else 0
+    dmg_type = effect.damage_type if effect else ""
+
+    if dmg > 0 and target is not None:
+        target.take_damage(dmg)
+        if target.side == "enemy" and not target.is_alive:
+            loot_drop = _handle_enemy_killed(save, game_state, player, target)
+        elif target.id == "player":
+            char.current_hp = player.current_hp
+    elif heal > 0 and target is not None:
+        target.heal(heal)
+        if target.id == "player":
+            char.current_hp = player.current_hp
+
+    if spell.concentration:
+        player.concentrating = True
+        player.concentration_spell_name = spell.name
+        player.concentration_spell_id = spell.id
+
+    if cost not in player.spent_actions:
+        player.spent_actions.append(cost)
+
+    if spell.deals_damage and target is not None:
+        if effect and effect.hit is False:
+            story_entry = (
+                f"✨ {player.name} casts {spell.name} at {target.name} "
+                f"— misses (rolled {effect.rolled_attack} vs AC {target_ac})."
+            )
+        else:
+            save_note = ""
+            if effect and effect.made_save is not None:
+                save_note = " (save made, half damage)" if effect.made_save else " (failed save)"
+            hp_note = (
+                f" ({target.name} defeated!)"
+                if not target.is_alive
+                else f" ({target.current_hp}/{target.max_hp} HP left)"
+            )
+            story_entry = (
+                f"✨ {player.name} casts {spell.name} at {target.name} "
+                f"— deals {dmg} {dmg_type} damage{save_note}.{hp_note}"
+            )
+    elif heal > 0 and target is not None:
+        story_entry = (
+            f"✨ {player.name} casts {spell.name} on {target.name} "
+            f"— restores {heal} HP ({target.current_hp}/{target.max_hp} HP)."
+        )
+    else:
+        story_entry = f"✨ {player.name} casts {spell.name}."
+
+    encounter.log.append(story_entry)
+    char.spells = json.dumps(spellbook.to_dict())
+
+    try:
+        story_log = json.loads(save.story_log) if save.story_log else []
+    except (json.JSONDecodeError, TypeError):
+        story_log = []
+    story_log.append({
+        "role": "system",
+        "content": story_entry,
+        "timestamp": utcnow().isoformat(),
+    })
+    save.story_log = json.dumps(story_log)
+
+    if not encounter.is_active:
+        game_state["in_combat"] = False
+
+    game_state["combat"] = encounter.to_dict()
+    save.game_state = json.dumps(game_state)
+    save.updated_at = utcnow()
+    db.commit()
+
+    from app.api.spells import _spell_to_response
+
+    response = {
+        "result": {
+            "success": outcome.success,
+            "message": outcome.message,
+            "slot_level": outcome.slot_level,
+            "spell": _spell_to_response(outcome.spell).model_dump() if outcome.spell else None,
+            "damage": dmg,
+            "healing": heal,
+            "hit": effect.hit if effect else None,
+            "made_save": effect.made_save if effect else None,
+            "rolled_attack": effect.rolled_attack if effect else None,
+            "damage_type": dmg_type,
+            "target_id": target.id if target else None,
+            "target_name": target.name if target else None,
+            "target_remaining_hp": target.current_hp if target else None,
+            "target_max_hp": target.max_hp if target else None,
+            "story_entry": story_entry,
+        },
+        "encounter": encounter.to_dict(),
+        "combat_active": encounter.is_active,
+        "winner": encounter.winner if not encounter.is_active else None,
+    }
     if loot_drop is not None and not loot_drop.is_empty:
         response["loot"] = loot_drop.to_dict()
     return response

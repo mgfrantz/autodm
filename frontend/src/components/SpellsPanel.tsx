@@ -6,13 +6,16 @@ import {
   learnSpell,
   togglePrepareSpell,
   castSpell,
+  castCombatSpell,
   getSpellRegistry,
 } from '../stores/api'
 import type {
   Character,
+  Combatant,
   SpellDetail,
   SpellbookResponse,
   CastSpellResult,
+  CombatCastSpellResponse,
 } from '../types'
 
 /* ------------------------------------------------------------------ *
@@ -44,20 +47,28 @@ const CASTER_TYPE_LABEL: Record<string, string> = {
   none: 'Non-Caster',
 }
 
-/** Per-school badge styling. */
+/** Per-school badge styling (high contrast in both light and dark modes). */
 const SCHOOL_BADGE: Record<string, string> = {
-  abjuration: 'bg-sky-900/40 text-sky-300 border-sky-700/40',
-  conjuration: 'bg-amber-900/40 text-amber-300 border-amber-700/40',
-  divination: 'bg-violet-900/40 text-violet-300 border-violet-700/40',
-  enchantment: 'bg-rose-900/40 text-rose-300 border-rose-700/40',
-  evocation: 'bg-blood-900/40 text-blood-300 border-blood-700/40',
-  illusion: 'bg-fuchsia-900/40 text-fuchsia-300 border-fuchsia-700/40',
-  necromancy: 'bg-emerald-900/40 text-emerald-300 border-emerald-700/40',
-  transmutation: 'bg-leaf-900/40 text-leaf-300 border-leaf-700/40',
+  abjuration: 'bg-sky-100 text-sky-900 border-sky-300 dark:bg-sky-900/40 dark:text-sky-300 dark:border-sky-700/40',
+  conjuration: 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-700/40',
+  divination: 'bg-violet-100 text-violet-900 border-violet-300 dark:bg-violet-900/40 dark:text-violet-300 dark:border-violet-700/40',
+  enchantment: 'bg-rose-100 text-rose-900 border-rose-300 dark:bg-rose-900/40 dark:text-rose-300 dark:border-rose-700/40',
+  evocation: 'bg-red-100 text-red-900 border-red-300 dark:bg-blood-900/40 dark:text-blood-300 dark:border-blood-700/40',
+  illusion: 'bg-fuchsia-100 text-fuchsia-900 border-fuchsia-300 dark:bg-fuchsia-900/40 dark:text-fuchsia-300 dark:border-fuchsia-700/40',
+  necromancy: 'bg-emerald-100 text-emerald-900 border-emerald-300 dark:bg-emerald-900/40 dark:text-emerald-300 dark:border-emerald-700/40',
+  transmutation: 'bg-lime-100 text-lime-900 border-lime-300 dark:bg-leaf-900/40 dark:text-leaf-300 dark:border-leaf-700/40',
 }
 
 const schoolBadge = (school: string): string =>
-  SCHOOL_BADGE[school] ?? 'bg-parchment-900/50 text-parchment-300 border-parchment-700/40'
+  SCHOOL_BADGE[school] ?? 'bg-surface-low text-on-surface border-outline-variant'
+
+const spellActionBucket = (castingTime: string): string | null => {
+  const ct = castingTime.toLowerCase()
+  if (ct === '1 action') return 'action'
+  if (ct === '1 bonus action') return 'bonus'
+  if (ct === '1 reaction') return 'reaction'
+  return null
+}
 
 const abilityMod = (score: number): number => Math.floor((score - 10) / 2)
 const profBonus = (level: number): number => Math.floor((level - 1) / 4) + 2
@@ -101,10 +112,20 @@ const componentChips = (spell: SpellDetail): string[] => {
   return out
 }
 
+interface CombatSpellContext {
+  gameId: number
+  enemies: Combatant[]
+  defaultTargetId?: string | null
+  spentActions?: string[]
+  onCombatCast?: (res: CombatCastSpellResponse) => void
+}
+
 interface Props {
   characterId: number
   /** Active conditions (e.g. from the scene) that may block spell components. */
   activeConditions?: string[]
+  /** When set, casts target the live encounter and log directly into the Chronicle. */
+  combatContext?: CombatSpellContext
   /** Called after a cast / learn / prepare so the parent can refresh game state. */
   onChanged?: () => void
 }
@@ -114,9 +135,10 @@ interface CastConfig {
   slotLevel: number
   targetAc: number
   targetSaveTotal: number
+  targetId: string
 }
 
-export default function SpellsPanel({ characterId, activeConditions = [], onChanged }: Props) {
+export default function SpellsPanel({ characterId, activeConditions = [], combatContext, onChanged }: Props) {
   const [spellbook, setSpellbook] = useState<SpellbookResponse | null>(null)
   const [character, setCharacter] = useState<Character | null>(null)
   const [registry, setRegistry] = useState<SpellDetail[]>([])
@@ -230,7 +252,12 @@ export default function SpellsPanel({ characterId, activeConditions = [], onChan
       )
       slot = avail ? avail.level : spell.level
     }
-    setCastConfig({ spell, slotLevel: slot, targetAc: 12, targetSaveTotal: 10 })
+    const livingEnemies = combatContext?.enemies.filter((e) => e.current_hp > 0) ?? []
+    const defaultTarget =
+      livingEnemies.find((e) => e.id === combatContext?.defaultTargetId)?.id ??
+      livingEnemies[0]?.id ??
+      ''
+    setCastConfig({ spell, slotLevel: slot, targetAc: 12, targetSaveTotal: 10, targetId: defaultTarget })
   }
 
   const cancelCast = () => {
@@ -245,19 +272,31 @@ export default function SpellsPanel({ characterId, activeConditions = [], onChan
     setError(null)
     setCastResult(null)
     try {
-      const payload: Parameters<typeof castSpell>[1] = {
-        spell_id: spell.id,
-        caster_mod: castingMod,
-        active_conditions: activeConditions,
-      }
-      if (spell.level > 0) payload.slot_level = castConfig.slotLevel
-      if (spell.requires_attack_roll) payload.target_ac = castConfig.targetAc
-      if (spell.save_ability) payload.target_save_total = castConfig.targetSaveTotal
+      if (combatContext) {
+        const res = await castCombatSpell(combatContext.gameId, {
+          spell_id: spell.id,
+          ...(spell.level > 0 ? { slot_level: castConfig.slotLevel } : {}),
+          ...(spell.damage_dice_count > 0 && castConfig.targetId ? { target_id: castConfig.targetId } : {}),
+        })
+        setCastResult(res.result)
+        await refreshBook()
+        combatContext.onCombatCast?.(res)
+        onChanged?.()
+      } else {
+        const payload: Parameters<typeof castSpell>[1] = {
+          spell_id: spell.id,
+          caster_mod: castingMod,
+          active_conditions: activeConditions,
+        }
+        if (spell.level > 0) payload.slot_level = castConfig.slotLevel
+        if (spell.requires_attack_roll) payload.target_ac = castConfig.targetAc
+        if (spell.save_ability) payload.target_save_total = castConfig.targetSaveTotal
 
-      const result = await castSpell(characterId, payload)
-      setCastResult(result)
-      await refreshBook()
-      onChanged?.()
+        const result = await castSpell(characterId, payload)
+        setCastResult(result)
+        await refreshBook()
+        onChanged?.()
+      }
     } catch (e: unknown) {
       const detail =
         (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
@@ -475,6 +514,7 @@ export default function SpellsPanel({ characterId, activeConditions = [], onChan
               attackBonus={spellAttackBonus}
               busy={busy}
               result={castResult}
+              combatContext={combatContext}
               onCast={handleCast}
               onCancel={cancelCast}
             />
@@ -675,6 +715,7 @@ interface CastConsoleProps {
   attackBonus: number
   busy: boolean
   result: CastSpellResult | null
+  combatContext?: CombatSpellContext
   onCast: () => void
   onCancel: () => void
 }
@@ -687,6 +728,7 @@ function CastConsole({
   attackBonus,
   busy,
   result,
+  combatContext,
   onCast,
   onCancel,
 }: CastConsoleProps) {
@@ -698,8 +740,15 @@ function CastConsole({
     .filter((s) => s.level >= spell.level && s.available > 0)
     .map((s) => s.level)
 
-  const needsAttack = spell.requires_attack_roll
-  const needsSave = Boolean(spell.save_ability)
+  const livingEnemies = combatContext?.enemies.filter((e) => e.current_hp > 0) ?? []
+  const isDamageSpell = spell.damage_dice_count > 0 && spell.damage_dice_sides > 0
+  const actionBucket = combatContext ? spellActionBucket(spell.casting_time) : null
+  const actionSpent = Boolean(
+    combatContext && actionBucket && (combatContext.spentActions ?? []).includes(actionBucket),
+  )
+  const missingCombatTarget = Boolean(combatContext && isDamageSpell && (!config.targetId || livingEnemies.length === 0))
+  const needsAttack = !combatContext && spell.requires_attack_roll
+  const needsSave = !combatContext && Boolean(spell.save_ability)
 
   return (
     <div className="bg-arcane-950/40 rounded-lg p-3 border border-arcane-700/50 animate-scale-in">
@@ -784,11 +833,43 @@ function CastConsole({
           </div>
         )}
 
+        {/* Combat target picker for damage spells */}
+        {combatContext && isDamageSpell && (
+          <div>
+            <label htmlFor="combat-spell-target" className="text-[10px] uppercase text-parchment-500 tracking-wide block mb-1">
+              Target
+            </label>
+            <select
+              id="combat-spell-target"
+              value={config.targetId}
+              onChange={(e) => setConfig((p) => (p ? { ...p, targetId: e.target.value } : p))}
+              disabled={livingEnemies.length === 0}
+              className="input-field w-full text-sm"
+            >
+              {livingEnemies.length === 0 ? (
+                <option value="">No living enemies</option>
+              ) : (
+                livingEnemies.map((enemy) => (
+                  <option key={enemy.id} value={enemy.id}>
+                    {enemy.name} (AC {enemy.armor_class}, {enemy.current_hp}/{enemy.max_hp} HP)
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+        )}
+
+        {actionSpent && (
+          <p className="text-[11px] text-secondary">
+            Already used your {actionBucket === 'bonus' ? 'bonus action' : actionBucket} this turn. End your turn to recover it.
+          </p>
+        )}
+
         {/* Cast / result */}
         <div className="flex gap-2 pt-1">
           <button
             className="btn-primary flex-1"
-            disabled={busy || (!isCantrip && upcastLevels.length === 0)}
+            disabled={busy || (!isCantrip && upcastLevels.length === 0) || actionSpent || missingCombatTarget}
             onClick={onCast}
           >
             {busy ? 'Casting…' : `Cast ${spell.name}`}

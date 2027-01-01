@@ -60,6 +60,15 @@ rejected moves leave `(x, y)` and `movement_used` untouched, and that
 `generate_battlemap` places unique, passable, connected positions across all 8
 themes and 1–6 enemies.
 
+**Action economy** — Exhaustive checks in `test_action_economy.py` enumerate
+every reachable combination of `(action_spent, bonus_spent, reaction_spent,
+attacks_used, max_attacks)` against an independent oracle for weapon attacks
+(including Extra Attack levels 1–20), PHB combat actions (`dash`,
+`off-hand-attack` requiring a prior Attack and a light melee weapon, and
+`opportunity-attack`), and spell casting-time buckets. Rejected checks leave
+`spent_actions` unchanged, and `Encounter.next_turn()` clears `spent_actions`
+when the turn cycles back to the combatant.
+
 ## Where the guarantees end
 
 These checks cover individual operations. They do not establish that every

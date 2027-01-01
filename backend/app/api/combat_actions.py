@@ -16,6 +16,11 @@ from app.models.database import get_db
 from app.models.models import GameSave
 from app.engine.combat import Encounter
 from app.engine import combat_actions
+from app.engine.tool_budget import (
+    attacks_per_action,
+    check_combat_action_budget,
+    debit_combat_action,
+)
 
 router = APIRouter()
 
@@ -99,6 +104,30 @@ def perform_action(
                 status_code=404, detail=f"Target {request.target_id} not found"
             )
 
+    action_key = (request.action or "").lower()
+    meta = combat_actions.ACTIONS.get(action_key)
+    missing_target = (
+        meta is not None
+        and meta["requires_target"]
+        and (target is None or not target.is_alive)
+    )
+
+    budget_token: str | None = None
+    if meta is not None and not missing_target:
+        max_attacks = (
+            attacks_per_action(save.character.char_class, save.character.level)
+            if actor.id == "player"
+            else 1
+        )
+        try:
+            budget_token = check_combat_action_budget(
+                actor,
+                action_key,
+                max_attacks=max_attacks,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     try:
         outcome = combat_actions.perform_action(
             encounter=encounter,
@@ -109,6 +138,9 @@ def perform_action(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+    if budget_token is not None:
+        debit_combat_action(actor, budget_token)
 
     _persist_encounter(save, game_state, encounter, db)
 

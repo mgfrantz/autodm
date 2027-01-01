@@ -639,7 +639,7 @@ register_spell(Spell("True Strike", 0, SpellSchool.DIVINATION,
 register_spell(Spell("Magic Missile", 1, SpellSchool.EVOCATION,
     description="Three darts of force hit their targets. Always hits; no save.",
     casting_time="1 action", range="120 feet", components="V, S",
-    damage_dice_count=3, damage_dice_sides=4, damage_bonus=1,
+    damage_dice_count=3, damage_dice_sides=4, damage_bonus=3,
     damage_type="force", at_higher_levels_dice=1))
 register_spell(Spell("Burning Hands", 1, SpellSchool.EVOCATION,
     description="A cone of fire erupts. Dex save for half.",
@@ -2571,7 +2571,7 @@ register_spell(Spell("Weird", 9, SpellSchool.ILLUSION,
 STARTING_SPELLS = {
     "wizard": {
         "cantrips": ["fire_bolt", "light", "mage_hand"],
-        "spells": ["magic_missile", "burning_hands", "detect_magic", "shield_of_faith",
+        "spells": ["magic_missile", "burning_hands", "detect_magic", "sleep",
                    "shield", "mage_armor"],
     },
     "sorcerer": {

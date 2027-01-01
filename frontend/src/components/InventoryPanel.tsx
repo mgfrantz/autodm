@@ -256,7 +256,7 @@ function ItemRow({ slot, busy, disabled, onEquip, onUnequip, onUse, onRemove }: 
           <div className={`text-sm truncate ${rarityClass}`}>
             {TYPE_ICON[item.item_type] ?? '📦'} {item.name}
             {item.quantity > 1 && <span className="text-parchment-600 text-xs"> ×{item.quantity}</span>}
-            {equipped && <span className="text-[10px] text-gold-400 ml-1">(equipped)</span>}
+            {equipped && <>{' '}<span className="text-[10px] font-semibold text-primary ml-1">(equipped)</span></>}
           </div>
           {item.description && (
             <div className="text-[11px] text-parchment-500 truncate">{item.description}</div>
